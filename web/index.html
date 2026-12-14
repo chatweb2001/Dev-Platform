@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dev-Platform</title>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<style>
+  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --line:#d9d9e0; --acc:#4f46e5; --card:#f5f5f8; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --line:#2e2e36; --acc:#8b86ff; --card:#1f1f25; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px system-ui,sans-serif; background:var(--bg); color:var(--fg); height:100vh; display:flex; flex-direction:column; }
+  header { display:flex; gap:8px; align-items:center; padding:8px 12px; border-bottom:1px solid var(--line); }
+  header b { flex:1; }
+  main { flex:1; display:flex; min-height:0; }
+  aside { width:240px; border-right:1px solid var(--line); overflow:auto; padding:8px; }
+  .chat { padding:8px; border-radius:6px; cursor:pointer; display:flex; justify-content:space-between; gap:4px; }
+  .chat:hover, .chat.on { background:var(--card); }
+  section { flex:1; display:flex; flex-direction:column; min-width:0; }
+  #msgs { flex:1; overflow:auto; padding:12px; }
+  .m { margin:0 0 10px; padding:8px 10px; border-radius:8px; background:var(--card); white-space:pre-wrap; word-break:break-word; }
+  .m.user { border-left:3px solid var(--acc); }
+  .task { font-size:12px; color:var(--mut); margin:0 0 10px; }
+  form#send { border-top:1px solid var(--line); padding:8px; display:grid; gap:6px; }
+  .row { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+  input, select, textarea, button { font:inherit; color:inherit; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
+  textarea { width:100%; min-height:70px; resize:vertical; }
+  button { cursor:pointer; } button.p { background:var(--acc); color:#fff; border-color:var(--acc); }
+  #login { margin:40px auto; max-width:360px; display:grid; gap:10px; }
+  .hide { display:none !important; }
+  label { display:inline-flex; gap:4px; align-items:center; }
+  @media (max-width:700px) { aside { width:120px; } }
+</style>
+</head>
+<body>
+<header>
+  <b>Dev-Platform</b>
+  <span id="who"></span>
+  <button id="extBtn" class="hide">Eklenti anahtarı</button>
+  <button id="outBtn" class="hide">Çıkış</button>
+</header>
+
+<div id="login" class="hide">
+  <h3>Giriş</h3>
+  <div id="gbtn"></div>
+  <form id="devForm" class="hide">
+    <div class="row"><input id="devEmail" type="email" placeholder="e-posta (geliştirici girişi)" required><button class="p">Gir</button></div>
+  </form>
+  <small id="loginErr"></small>
+</div>
+
+<main id="app" class="hide">
+  <aside>
+    <button id="newChat" style="width:100%;margin-bottom:8px">+ Yeni sohbet</button>
+    <div id="chats"></div>
+  </aside>
+  <section>
+    <div id="msgs"></div>
+    <form id="send">
+      <div class="row">
+        <select id="mode">
+          <option value="single">Tekli</option>
+          <option value="team">Birlikte (aynı görev)</option>
+          <option value="split">Farklı görevler</option>
+          <option value="manager">Yönetici + işçiler</option>
+        </select>
+        <input id="repo" placeholder="GitHub deposu (sahip/depo)" size="26">
+        <input id="topic" placeholder="Konu" size="16">
+        <input id="files" placeholder="Bağlam dosyaları (virgülle)" size="24">
+      </div>
+      <div class="row" id="provs"></div>
+      <div class="row">
+        <label><input type="checkbox" id="edit"> Dosya değişikliği üret</label>
+        <label><input type="checkbox" id="auto"> GitHub'a otomatik aktar</label>
+        <input id="mgr" placeholder="Yönetici (yönetici modunda)" size="18">
+      </div>
+      <textarea id="prompt" placeholder="Görev... (Farklı görevler modunda her satır:  sağlayıcı: görev)"></textarea>
+      <div class="row"><button class="p">Gönder</button><small id="err"></small></div>
+    </form>
+  </section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>
