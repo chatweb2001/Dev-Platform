@@ -1,0 +1,160 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import Fastify from 'fastify';
+import cors from '@fastify/cors';
+import { signToken, verifyGoogle, verifyToken } from './auth.js';
+import { pendingBridge, pullBridge, pushBridge } from './bridge.js';
+import { config } from './config.js';
+import { commitFiles, fileUrl, getAccess, getFile, getTree } from './github.js';
+import { firstApiProvider, listProviders } from './providers.js';
+import { enqueue, resumeUnfinished } from './queue.js';
+import { addMessage, createChat, createTask, deleteChat, getChat, getTask, getUser, listChats, tasksOfChat, upsertUser } from './store.js';
+import type { Mode } from './types.js';
+
+const app = Fastify({ logger: true, bodyLimit: 20 * 1024 * 1024 });
+await app.register(cors, { origin: true });
+
+const safe = /^[\w.-]+$/;
+const repoRe = /^[\w.-]+\/[\w.-]+$/;
+const uid = (req: any) => req.uid as string;
+const SESSION = 30 * 86400;
+
+// ---- Herkese açık: web arayüzü, giriş ----
+const webDir = path.resolve(config.webDir);
+const serve = (name: string, type: string) => async (_q: any, reply: any) => {
+  const f = path.join(webDir, name);
+  return fs.existsSync(f) ? reply.type(type).send(fs.readFileSync(f)) : reply.code(404).send('web/ klasörü bulunamadı');
+};
+app.get('/', serve('index.html', 'text/html; charset=utf-8'));
+app.get('/app.js', serve('app.js', 'text/javascript; charset=utf-8'));
+app.get('/health', async () => ({ ok: true, bridgePending: pendingBridge() }));
+app.get('/config', async () => ({ googleClientId: config.googleClientId, devLogin: config.allowDevLogin }));
+
+app.post('/auth/google', async (req, reply) => {
+  const g = await verifyGoogle(String((req.body as any)?.idToken ?? ''));
+  if (!g) return reply.code(401).send({ error: 'Google girişi doğrulanamadı' });
+  const u = upsertUser(g.email, g.name);
+  return { token: signToken(u.id, 'session', SESSION), user: u };
+});
+app.post('/auth/dev', async (req, reply) => {
+  if (!config.allowDevLogin) return reply.code(403).send({ error: 'Geliştirici girişi kapalı (ALLOW_DEV_LOGIN=1)' });
+  const b = req.body as { email?: string; name?: string };
+  if (!b?.email) return reply.code(400).send({ error: 'email gerekli' });
+  const u = upsertUser(b.email, b.name ?? b.email);
+  return { token: signToken(u.id, 'session', SESSION), user: u };
+});
+
+const PUBLIC = new Set(['/', '/app.js', '/health', '/config', '/auth/google', '/auth/dev']);
+app.addHook('preHandler', async (req, reply) => {
+  const url = req.url.split('?')[0];
+  if (req.method === 'OPTIONS' || PUBLIC.has(url)) return;
+  const v = verifyToken((req.headers.authorization ?? '').replace(/^Bearer /, ''));
+  if (!v || !getUser(v.uid)) return reply.code(401).send({ error: 'Giriş gerekli' });
+  if (v.kind === 'extension' && !url.startsWith('/bridge/')) return reply.code(403).send({ error: "Eklenti token'ı sadece /bridge için geçerli" });
+  (req as any).uid = v.uid;
+  const p = req.params as any;
+  if (p?.owner && (!safe.test(p.owner) || !safe.test(p.repo))) return reply.code(400).send({ error: 'Geçersiz depo adı' });
+});
+
+app.get('/me', async (req) => getUser(uid(req)));
+app.post('/auth/extension-token', async (req) => ({ token: signToken(uid(req), 'extension', 365 * 86400) }));
+app.get('/providers', async () => listProviders());
+
+// ---- Sohbetler (cihazlar arası, kapatınca silinmez) ----
+app.post('/chats', async (req, reply) => {
+  const b = (req.body ?? {}) as { title?: string; repo?: string };
+  if (b.repo && !repoRe.test(b.repo)) return reply.code(400).send({ error: 'repo biçimi: sahip/depo' });
+  return createChat(uid(req), b.title, b.repo);
+});
+app.get('/chats', async (req) => listChats(uid(req)).map(c => ({ id: c.id, title: c.title, repo: c.repo, updatedAt: c.updatedAt })));
+app.get('/chats/:id', async (req, reply) => {
+  const c = getChat((req.params as any).id);
+  return c && c.userId === uid(req) ? c : reply.code(404).send({ error: 'Sohbet yok' });
+});
+app.get('/chats/:id/tasks', async (req, reply) => {
+  const c = getChat((req.params as any).id);
+  return c && c.userId === uid(req) ? tasksOfChat(c.id) : reply.code(404).send({ error: 'Sohbet yok' });
+});
+app.delete('/chats/:id', async (req, reply) => {
+  const c = getChat((req.params as any).id);
+  if (!c || c.userId !== uid(req)) return reply.code(404).send({ error: 'Sohbet yok' });
+  deleteChat(c.id); return { deleted: true };
+});
+
+// ---- Görevler ----
+app.post('/chats/:id/tasks', async (req, reply) => {
+  const chat = getChat((req.params as any).id);
+  if (!chat || chat.userId !== uid(req)) return reply.code(404).send({ error: 'Sohbet yok' });
+  const b = (req.body ?? {}) as {
+    mode: Mode; prompt?: string; providers?: string[]; manager?: string;
+    subtasks?: { provider: string; prompt: string }[]; repo?: string; branch?: string; topic?: string;
+    files?: string[]; edit?: boolean; autoCommit?: boolean;
+  };
+  if (!['single', 'team', 'split', 'manager'].includes(b.mode)) return reply.code(400).send({ error: 'mode: single|team|split|manager' });
+  const repo = b.repo || chat.repo;
+  if (repo && !repoRe.test(repo)) return reply.code(400).send({ error: 'repo biçimi: sahip/depo' });
+  const providers = b.mode === 'split'
+    ? (b.subtasks ?? []).map(s => s.provider)
+    : (b.providers?.length ? b.providers : [firstApiProvider()?.id ?? ''].filter(Boolean));
+  if (!providers.length) return reply.code(400).send({ error: 'Sağlayıcı yok: .env içine bir API anahtarı ekle veya providers ver' });
+  if (b.mode === 'split' && !b.subtasks?.length) return reply.code(400).send({ error: 'split için subtasks gerekli' });
+  if (b.mode !== 'split' && !b.prompt) return reply.code(400).send({ error: 'prompt gerekli' });
+  const prompt = b.prompt ?? b.subtasks!.map(s => `${s.provider}: ${s.prompt}`).join('\n');
+  const task = createTask({
+    chatId: chat.id, userId: chat.userId, mode: b.mode, prompt, repo, branch: b.branch || undefined, topic: b.topic || undefined,
+    providers, manager: b.manager || undefined, historyLen: chat.messages.length,
+    files: b.files, edit: !!(b.edit || b.autoCommit), autoCommit: !!b.autoCommit,
+    subtasks: b.mode === 'split'
+      ? b.subtasks!.map((s, i) => ({ id: `s${i}`, provider: s.provider, prompt: s.prompt, status: 'queued' as const }))
+      : [],
+  });
+  addMessage(chat, { role: 'user', content: prompt });
+  enqueue(task.id);
+  return reply.code(202).send(task);
+});
+app.get('/tasks/:id', async (req, reply) => {
+  const t = getTask((req.params as any).id);
+  return t && t.userId === uid(req) ? t : reply.code(404).send({ error: 'Görev yok' });
+});
+
+// ---- Chrome eklentisi köprüsü ----
+app.get('/bridge/pull', async (req, reply) => {
+  const sites = String((req.query as any).sites ?? '').split(',').filter(Boolean);
+  const job = pullBridge(uid(req), sites);
+  return job ?? reply.code(204).send();
+});
+app.post('/bridge/push', async (req, reply) => {
+  const b = req.body as { id: string; text?: string; error?: string };
+  return pushBridge(uid(req), b.id, b.text ?? '', b.error) ? { ok: true } : reply.code(404).send({ error: 'İş bulunamadı/zaman aşımı' });
+});
+
+// ---- GitHub (proje verisini çek, değişiklikleri anlık aktar) ----
+app.get('/github/:owner/:repo/access', async (req) => {
+  const { owner, repo } = req.params as any; return getAccess(owner, repo);
+});
+app.get('/github/:owner/:repo/tree', async (req) => {
+  const { owner, repo } = req.params as any;
+  const ref = (req.query as any).ref ?? (await getAccess(owner, repo)).defaultBranch;
+  return getTree(owner, repo, ref);
+});
+app.get('/github/:owner/:repo/file', async (req) => {
+  const { owner, repo } = req.params as any; const q = req.query as any;
+  const ref = q.ref ?? (await getAccess(owner, repo)).defaultBranch;
+  return getFile(owner, repo, q.path, ref);
+});
+app.post('/github/:owner/:repo/commit', async (req, reply) => {
+  const { owner, repo } = req.params as any;
+  const b = req.body as { branch?: string; message: string; files: { path: string; content: string | null }[] };
+  const acc = await getAccess(owner, repo);
+  const branch = b.branch ?? acc.defaultBranch;
+  if (!acc.canWrite) {
+    return reply.code(403).send({
+      error: 'Bu depoya yazma yetkisi yok: sadece görüntüleme', readOnly: true, viewUrl: acc.viewUrl,
+      fileUrls: b.files.map(f => fileUrl(owner, repo, branch, f.path)),
+    });
+  }
+  return commitFiles(owner, repo, branch, b.message, b.files);
+});
+
+resumeUnfinished();
+await app.listen({ port: config.port, host: '0.0.0.0' });
