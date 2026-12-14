@@ -13,7 +13,8 @@ const okPath = (p: string) => {
   if (parts.some(x => ['.git', '.devplatform', '.ssh', '.aws', '.azure', 'secrets'].includes(x.toLowerCase()))) return false;
   const base = parts[parts.length - 1].toLowerCase();
   if (base === '.env' || (base.startsWith('.env.') && base !== '.env.example')) return false;
-  if (['id_rsa', 'id_ed25519', 'credentials.json', 'secrets.json'].includes(base) ||
+  if (['.npmrc', '.pypirc', '.netrc', 'id_rsa', 'id_ed25519', 'credentials.json', 'secrets.json'].includes(base) ||
+      ['.pem', '.key', '.p12', '.pfx', '.mobileprovision'].some(ext => base.endsWith(ext))) return false;
       /\\.(pem|key|p12|pfx|mobileprovision)$/i.test(base)) return false;
   return true;
 };
