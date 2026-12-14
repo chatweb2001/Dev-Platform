@@ -1,5 +1,5 @@
 import { config } from './config.js';
-import { submitBridge } from './bridge.js';
+import { isBridgeConnected, submitBridge } from './bridge.js';
 import type { ChatMsg, Ctx, Provider } from './types.js';
 
 const ctxLine = (c: Ctx) =>
@@ -24,11 +24,12 @@ function openaiCompat(id: string, label: string, baseUrl: string, model: string,
 }
 
 const gemini: Provider = {
-  id: 'gemini', label: 'Google Gemini (ücretsiz API)', kind: 'api',
+  id: 'gemini', label: 'Google Gemini API (ücretsiz kota; API anahtarı gerekli)', kind: 'api',
   available: () => !!config.keys.gemini(),
   async complete(messages, ctx) {
     const sys = ctxLine(ctx);
-    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent', {
+    const model = process.env.GEMINI_MODEL ?? 'gemini-3.8-flash';
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': config.keys.gemini() },
       body: JSON.stringify({
@@ -57,15 +58,24 @@ function bridge(site: string, label: string): Provider {
 
 const all: Provider[] = [
   gemini,
-  openaiCompat('groq', 'Groq (ücretsiz API)', 'https://api.groq.com/openai/v1', 'llama-3.3-70b-versatile', config.keys.groq),
-  openaiCompat('openrouter', 'OpenRouter (ücretsiz modeller)', 'https://openrouter.ai/api/v1', 'meta-llama/llama-3.3-70b-instruct:free', config.keys.openrouter),
-  openaiCompat('mistral', 'Mistral (ücretsiz API)', 'https://api.mistral.ai/v1', 'mistral-small-latest', config.keys.mistral),
+  openaiCompat('groq', 'Groq API (ücretsiz kullanım kotası olabilir)', 'https://api.groq.com/openai/v1', 'llama-3.3-70b-versatile', config.keys.groq),
+  openaiCompat('openrouter', 'OpenRouter Free Router (kota sınırlı)', 'https://openrouter.ai/api/v1', process.env.OPENROUTER_MODEL ?? 'openrouter/free', config.keys.openrouter),
+  openaiCompat('mistral', 'Mistral API (planına göre ücret/kota)', 'https://api.mistral.ai/v1', 'mistral-small-latest', config.keys.mistral),
   bridge('chatgpt', 'ChatGPT'),
   bridge('claude', 'Claude.ai'),
   bridge('gemini', 'Gemini web'),
   bridge('deepseek', 'DeepSeek'),
 ];
 
-export const listProviders = () => all.map(p => ({ id: p.id, label: p.label, kind: p.kind, available: p.available() }));
+const siteUrls: Record<string, string> = {
+  'web:chatgpt': 'https://chatgpt.com/',
+  'web:claude': 'https://claude.ai/new',
+  'web:gemini': 'https://gemini.google.com/app',
+  'web:deepseek': 'https://chat.deepseek.com/',
+};
+export const listProviders = (userId?: string) => all.map(p => {
+  const connected = p.kind === 'bridge' && !!userId ? isBridgeConnected(userId, p.id.slice(4)) : false;
+  return { id: p.id, label: p.label, kind: p.kind, connected, available: p.kind === 'api' ? p.available() : connected, siteUrl: siteUrls[p.id] };
+});
 export const getProvider = (id: string) => all.find(p => p.id === id);
 export const firstApiProvider = () => all.find(p => p.kind === 'api' && p.available());
