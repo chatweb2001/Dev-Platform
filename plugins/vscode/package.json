@@ -1,0 +1,24 @@
+{
+  "name": "dev-platform-vscode",
+  "displayName": "Dev-Platform",
+  "version": "0.1.0",
+  "publisher": "chatweb2001",
+  "engines": { "vscode": "^1.85.0" },
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "commands": [
+      { "command": "devPlatform.openRepo", "title": "Dev-Platform: GitHub projesini aç" },
+      { "command": "devPlatform.sendTask", "title": "Dev-Platform: Yapay zekâya görev ver" },
+      { "command": "devPlatform.pushFile", "title": "Dev-Platform: Bu dosyayı GitHub'a aktar" }
+    ],
+    "configuration": {
+      "title": "Dev-Platform",
+      "properties": {
+        "devPlatform.server": { "type": "string", "default": "http://localhost:3000", "description": "Dev-Platform sunucu adresi" },
+        "devPlatform.token": { "type": "string", "default": "", "description": "Oturum anahtarı (web sitesinden giriş sonrası)" },
+        "devPlatform.autoPush": { "type": "boolean", "default": true, "description": "Kaydedilen dosyaları GitHub'a otomatik aktar" }
+      }
+    }
+  }
+}
