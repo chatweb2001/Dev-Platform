@@ -6,10 +6,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 let busy = false;
 
 chrome.alarms.create('poll', { periodInMinutes: 0.5 });
-chrome.alarms.onAlarm.addListener(poll);
-chrome.runtime.onStartup.addListener(poll);
-chrome.runtime.onInstalled.addListener(poll);
-chrome.runtime.onMessage.addListener((m, _s, send) => { if (m?.type === 'pollNow') { poll(); send({ ok: true }); } });
+chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name === 'poll') { heartbeat(); poll(); }
+});
+chrome.runtime.onStartup.addListener(() => { heartbeat(); poll(); });
+chrome.runtime.onInstalled.addListener(() => { heartbeat(); poll(); });
+chrome.runtime.onMessage.addListener((m, _s, send) => { if (m?.type === 'pollNow') { heartbeat(); poll(); send({ ok: true }); } });
 
 const cfg = () => chrome.storage.local.get({ server: '', token: '', sites: Object.keys(SITES), googleLogin: true });
 const badge = t => chrome.action.setBadgeText({ text: t });
@@ -19,6 +21,14 @@ async function api(path, opt = {}) {
   return fetch(server.replace(/\/$/, '') + path, {
     ...opt, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
   });
+}
+
+async function heartbeat() {
+  try {
+    const { server, token, sites } = await cfg();
+    if (!server || !token) return;
+    await api('/bridge/heartbeat', { method: 'POST', body: JSON.stringify({ sites }) });
+  } catch (e) { console.debug('bridge heartbeat', e); }
 }
 
 async function poll() {
