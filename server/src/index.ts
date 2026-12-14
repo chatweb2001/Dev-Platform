@@ -50,6 +50,18 @@ app.post('/auth/dev', async (req, reply) => {
 });
 
 
+const PUBLIC = new Set(['/', '/app.js', '/health', '/config', '/auth/google', '/auth/dev', '/auth/github/callback']);
+app.addHook('preHandler', async (req, reply) => {
+  const url = req.url.split('?')[0];
+  if (req.method === 'OPTIONS' || PUBLIC.has(url)) return;
+  const v = verifyToken((req.headers.authorization ?? '').replace(/^Bearer /, ''));
+  if (!v || !getUser(v.uid)) return reply.code(401).send({ error: 'Giriş gerekli' });
+  if (v.kind === 'extension' && !url.startsWith('/bridge/')) return reply.code(403).send({ error: "Eklenti token'ı sadece /bridge için geçerli" });
+  (req as any).uid = v.uid;
+  const p = req.params as any;
+  if (p?.owner && (!safe.test(p.owner) || !safe.test(p.repo))) return reply.code(400).send({ error: 'Geçersiz depo adı' });
+});
+
 app.post('/auth/github/start', async (req, reply) => {
   if (!config.githubOAuthClientId || !config.githubOAuthClientSecret)
     return reply.code(503).send({ error: 'Sunucuda GITHUB_OAUTH_CLIENT_ID ve GITHUB_OAUTH_CLIENT_SECRET ayarlanmalı.' });
@@ -63,7 +75,7 @@ app.post('/auth/github/start', async (req, reply) => {
 app.get('/auth/github/callback', async (req, reply) => {
   const q = req.query as { code?: string; state?: string; error?: string };
   const userId = verifyOAuthState(q.state ?? '');
-  if (!userId || !q.code || q.error) return reply.redirect('/?github=error');
+  if (!userId || !getUser(userId) || !q.code || q.error) return reply.redirect('/?github=error');
   try {
     const response = await fetch('https://github.com/login/oauth/access_token', {
       method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json' },
@@ -83,24 +95,14 @@ app.get('/auth/github/callback', async (req, reply) => {
   }
 });
 app.get('/auth/github/status', async (req) => {
-  const profile = await githubProfile(uid(req));
-  return profile ? { connected: true, login: profile.login, htmlUrl: profile.html_url } : { connected: false };
+  try {
+    const profile = await githubProfile(uid(req));
+    return profile ? { connected: true, login: profile.login, htmlUrl: profile.html_url } : { connected: false };
+  } catch { removeGithubToken(uid(req)); return { connected: false, error: 'GitHub token geçersiz; yeniden bağlanın.' }; }
 });
 app.delete('/auth/github', async (req) => {
   removeGithubToken(uid(req));
   return { connected: false };
-});
-
-const PUBLIC = new Set(['/', '/app.js', '/health', '/config', '/auth/google', '/auth/dev', '/auth/github/callback']);
-app.addHook('preHandler', async (req, reply) => {
-  const url = req.url.split('?')[0];
-  if (req.method === 'OPTIONS' || PUBLIC.has(url)) return;
-  const v = verifyToken((req.headers.authorization ?? '').replace(/^Bearer /, ''));
-  if (!v || !getUser(v.uid)) return reply.code(401).send({ error: 'Giriş gerekli' });
-  if (v.kind === 'extension' && !url.startsWith('/bridge/')) return reply.code(403).send({ error: "Eklenti token'ı sadece /bridge için geçerli" });
-  (req as any).uid = v.uid;
-  const p = req.params as any;
-  if (p?.owner && (!safe.test(p.owner) || !safe.test(p.repo))) return reply.code(400).send({ error: 'Geçersiz depo adı' });
 });
 
 app.get('/me', async (req) => getUser(uid(req)));
