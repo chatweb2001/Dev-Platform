@@ -1,0 +1,40 @@
+{
+  "name": "yakut_dunyasi",
+  "namespace": "yakut",
+  "baseItem": "minecraft:paper",
+  "items": [
+    {
+      "id": "ruby", "name": "Yakut",
+      "texture": { "pattern": "gem", "colors": ["#a01030", "#ff6b8a"] },
+      "recipe": { "type": "shaped", "pattern": ["RR", "RR"], "key": { "R": "minecraft:redstone" }, "count": 1 }
+    }
+  ],
+  "blocks": [
+    {
+      "id": "ruby_block", "name": "Yakut Blok",
+      "texture": { "pattern": "noise", "colors": ["#8a0c28", "#ff4d73"] },
+      "recipe": { "type": "shapeless", "ingredients": ["yakut:ruby", "yakut:ruby"], "count": 1 }
+    }
+  ],
+  "armor": [
+    { "id": "ruby", "name": "Yakut", "colors": ["#a01030", "#ff6b8a"] }
+  ],
+  "animations": [ { "target": "ruby_block", "frames": 4, "frametime": 6 } ],
+  "sounds": [ { "id": "ding", "file": "sounds/ding.ogg" } ],
+  "world": {
+    "name": "arena", "biome": "minecraft:plains",
+    "layers": [ { "block": "minecraft:bedrock", "height": 1 }, { "block": "minecraft:stone", "height": 40 }, { "block": "minecraft:grass_block", "height": 1 } ]
+  },
+  "map": { "size": "small", "seed": 7, "water": 62 },
+  "structure": {
+    "name": "kule",
+    "ops": [
+      { "fill": [0, 0, 0, 6, 0, 6], "block": "minecraft:stone_bricks" },
+      { "fill": [0, 1, 0, 6, 8, 6], "block": "minecraft:stone_bricks", "hollow": true },
+      { "fill": [0, 9, 0, 6, 9, 6], "block": "minecraft:dark_oak_planks" },
+      { "set": [3, 1, 0], "block": "minecraft:air" },
+      { "set": [3, 2, 0], "block": "minecraft:air" },
+      { "set": [3, 3, 3], "block": "minecraft:torch" }
+    ]
+  }
+}
