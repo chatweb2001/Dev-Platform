@@ -51,6 +51,13 @@ $('#extBtn').onclick = async () => {
 };
 
 
+$('#ideBtn').onclick = async () => {
+  try {
+    const t = (await api('/auth/integration-token', { method: 'POST', body: JSON.stringify({}) })).token;
+    prompt('VS Code / Unity ayarlarına yapıştır (90 gün geçerli; gizli tut):', t);
+  } catch (e) { alert(e.message); }
+};
+
 async function refreshGithubStatus() {
   try {
     const status = await api('/auth/github/status');
