@@ -81,7 +81,7 @@ namespace DevPlatform
                 if (req.mode == "split")
                 {
                     var assignments = new List<SubtaskReq>();
-                    var lines = prompt.Split(new[] { '\\r', '\\n' }, StringSplitOptions.RemoveEmptyEntries);
+                    var lines = prompt.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
                     foreach (var line in lines)
                     {
                         foreach (var provider in providerIds)
