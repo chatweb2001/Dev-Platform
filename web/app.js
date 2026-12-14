@@ -64,7 +64,7 @@ async function refreshProviders() {
   $('#provs').innerHTML = provs.map(p => {
     const site = p.siteUrl ? ` · <a href="${esc(p.siteUrl)}" target="_blank" rel="noopener noreferrer">AI sitesini aç / giriş yap</a>` : '';
     const state = p.kind === 'bridge' ? (p.connected ? ' · bağlı' : ' · Chrome eklentisini bekliyor') : (p.available ? ' · API hazır' : ' · API anahtarı yok');
-    return `<label title="${esc(p.label)}"><input type="checkbox" name="prov" value="${esc(p.id)}" ${p.available ? '' : 'disabled'}> ${esc(p.id)}${state}${site}</label>`;
+    return `<label title="${esc(p.label)}"><input type="checkbox" name="prov" value="${esc(p.id)}" ${p.available ? '' : 'disabled'}> ${esc(p.label)}${state}${site}</label>`;
   }).join('');
 }
 $('#ghBtn').onclick = async () => {
