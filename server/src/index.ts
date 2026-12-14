@@ -58,7 +58,7 @@ app.addHook('preHandler', async (req, reply) => {
 
 app.get('/me', async (req) => getUser(uid(req)));
 app.post('/auth/extension-token', async (req) => ({ token: signToken(uid(req), 'extension', 365 * 86400) }));
-app.get('/providers', async () => listProviders());
+app.get('/providers', async (req) => listProviders(uid(req)));
 
 // ---- Sohbetler (cihazlar arası, kapatınca silinmez) ----
 app.post('/chats', async (req, reply) => {
@@ -97,6 +97,14 @@ app.post('/chats/:id/tasks', async (req, reply) => {
     ? (b.subtasks ?? []).map(s => s.provider)
     : (b.providers?.length ? b.providers : [firstApiProvider()?.id ?? ''].filter(Boolean));
   if (!providers.length) return reply.code(400).send({ error: 'Sağlayıcı yok: .env içine bir API anahtarı ekle veya providers ver' });
+  const catalog = listProviders(uid(req));
+  const requestedProviders = [...providers, ...(b.manager ? [b.manager] : [])];
+  const unavailable = [...new Set(requestedProviders)].filter(id => !catalog.some(p => p.id === id && p.available));
+  if (unavailable.length) return reply.code(409).send({
+    error: 'Bazı sağlayıcılar hazır değil: ' + unavailable.join(', '),
+    unavailable,
+    hint: 'API sağlayıcısı için .env anahtarını ekle. web: sağlayıcıları için Chrome eklentisini kur, sunucu/token ayarlarını yap ve ilgili AI sitesinde oturum aç.'
+  });
   if (b.mode === 'split' && !b.subtasks?.length) return reply.code(400).send({ error: 'split için subtasks gerekli' });
   if (b.mode !== 'split' && !b.prompt) return reply.code(400).send({ error: 'prompt gerekli' });
   const prompt = b.prompt ?? b.subtasks!.map(s => `${s.provider}: ${s.prompt}`).join('\n');
