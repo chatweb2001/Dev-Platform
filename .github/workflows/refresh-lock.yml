@@ -1,0 +1,48 @@
+name: Refresh server lockfile
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "server/package.json"
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Regenerate lockfile
+        working-directory: server
+        run: npm install --package-lock-only --ignore-scripts
+      - name: Clean install and compile
+        working-directory: server
+        run: |
+          npm ci
+          npm run build
+      - name: Check web and connectors
+        run: |
+          node --check web/app.js
+          node --check extension/background.js
+          node --check extension/content.js
+          node --check plugins/vscode/extension.js
+          node --check plugins/minecraft/generate.mjs
+          node plugins/minecraft/test.mjs plugins/minecraft/spec.example.json /tmp/dev-platform-minecraft-test
+      - name: Commit updated lockfile
+        run: |
+          if ! git diff --quiet -- server/package-lock.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add server/package-lock.json
+            git commit -m "chore(server): refresh npm lockfile"
+            git push
+          else
+            echo "Lockfile already current."
+          fi
