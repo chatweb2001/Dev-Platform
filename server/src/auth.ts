@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual, randomBytes } from 'node:crypto';
 import { config } from './config.js';
 
-export type Kind = 'session' | 'extension';
+export type Kind = 'session' | 'extension' | 'integration';
 const sign = (body: string) => createHmac('sha256', config.sessionSecret).update(body).digest('base64url');
 
 export function signToken(uid: string, kind: Kind, ttlSec: number): string {
