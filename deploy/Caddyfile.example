@@ -1,0 +1,6 @@
+# Put Caddy on the host and set DOMAIN to the public hostname.
+# The Docker Compose app binds only to 127.0.0.1:3000.
+{$DOMAIN} {
+  encode gzip zstd
+  reverse_proxy 127.0.0.1:3000
+}
