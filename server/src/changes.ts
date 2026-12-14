@@ -15,7 +15,6 @@ const okPath = (p: string) => {
   if (base === '.env' || (base.startsWith('.env.') && base !== '.env.example')) return false;
   if (['.npmrc', '.pypirc', '.netrc', 'id_rsa', 'id_ed25519', 'credentials.json', 'secrets.json'].includes(base) ||
       ['.pem', '.key', '.p12', '.pfx', '.mobileprovision'].some(ext => base.endsWith(ext))) return false;
-      /\\.(pem|key|p12|pfx|mobileprovision)$/i.test(base)) return false;
   return true;
 };
 
