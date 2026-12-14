@@ -39,6 +39,7 @@ async function start() {
   $('#outBtn').classList.remove('hide'); $('#extBtn').classList.remove('hide');
   $('#who').textContent = (await api('/me')).email;
   $('#ghBtn').classList.remove('hide');
+  $('#providerRefresh').classList.remove('hide');
   await refreshGithubStatus();
   await refreshProviders();
   await loadChats();
