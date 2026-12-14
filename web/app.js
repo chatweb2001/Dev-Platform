@@ -36,7 +36,7 @@ $('#devForm').onsubmit = async e => {
 
 async function start() {
   $('#login').classList.add('hide'); $('#app').classList.remove('hide');
-  $('#outBtn').classList.remove('hide'); $('#extBtn').classList.remove('hide');
+  $('#outBtn').classList.remove('hide'); $('#extBtn').classList.remove('hide'); $('#ideBtn').classList.remove('hide');
   $('#who').textContent = (await api('/me')).email;
   $('#ghBtn').classList.remove('hide');
   $('#providerRefresh').classList.remove('hide');
