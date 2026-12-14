@@ -202,7 +202,7 @@ app.get('/github/:owner/:repo/tree', async (req) => {
   const ref = (req.query as any).ref ?? (await getAccess(owner, repo, uid(req))).defaultBranch;
   return getTree(owner, repo, ref, uid(req));
 });
-app.get('/github/:owner/:repo/file', async (req) => {
+app.get('/github/:owner/:repo/file', async (req, reply) => {
   const { owner, repo } = req.params as any; const q = req.query as any;
   if (typeof q.path !== 'string' || !q.path) return reply.code(400).send({ error: 'path parametresi gerekli' });
   const ref = q.ref ?? (await getAccess(owner, repo, uid(req))).defaultBranch;
