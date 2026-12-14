@@ -24,7 +24,7 @@ Dev Platform, kullanıcı mesajını seçilen AI sağlayıcısına yönlendirir;
 
 1. **Tekli:** Seçilen tek AI görevi yapar.
 2. **Birlikte:** Birden fazla AI aynı görevi ayrı ayrı yanıtlar; sunucu yanıtları birleştirir.
-3. **Farklı görevler:** Her AI'ya ayrı görev verilir. Her satır `sağlayıcı: görev` biçimindedir. Örnek: `web:claude: UI tasarla` değil, `web:claude: UI tasarla` yerine sağlayıcı kimliği ve görevini ayıran tek iki nokta kullanın: `web:claude: UI tasarla`.
+3. **Farklı görevler:** Her AI'ya ayrı görev verilir. Her satır `sağlayıcı-kimliği: görev` biçimindedir. Örnek: `web:claude: UI tasarla` ve `openrouter: API tasarımı yap`. Arayüz, `web:claude` gibi iki parçalı sağlayıcı kimliklerini de tanır.
 4. **Yönetici + çalışanlar:** Bir AI planı çıkarır, diğer seçilen AI'lara işler dağıtır ve sonuçları toparlar.
 
 Görevler sunucu tarafında yürütülür. Web sayfasını, Chrome sekmesini veya Electron penceresini kapatmak işi durdurmaz. Sunucu açık kaldığı sürece görev devam eder. Görev ve sohbet verileri sunucunun kalıcı veri klasörüne yazılır; sunucu yeniden başladığında `queued/running` görevler kuyruğa alınır.
