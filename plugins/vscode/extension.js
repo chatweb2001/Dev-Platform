@@ -76,19 +76,29 @@ async function openRepo(context) {
 async function sendTask() {
   const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
   const meta = folder && metaOf(path.join(folder.uri.fsPath, 'x'));
-  const mode = await vscode.window.showQuickPick(['single', 'team', 'manager'], { placeHolder: 'Çalışma modu' });
+  const mode = await vscode.window.showQuickPick(['single', 'team', 'split', 'manager'], { placeHolder: 'Çalışma modu' });
   if (!mode) return;
   const providersTxt = await vscode.window.showInputBox({ prompt: 'Yapay zekâlar (virgülle: gemini,groq,web:chatgpt) — boşsa varsayılan' });
-  const prompt = await vscode.window.showInputBox({ prompt: 'Görev' });
+  const prompt = await vscode.window.showInputBox({ prompt: mode === 'split' ? 'Her satır: sağlayıcı-kimliği=görev (örn web:claude=UI tasarla; groq=kod incele)' : 'Görev', ignoreFocusOut: true });
   if (!prompt) return;
   const active = vscode.window.activeTextEditor;
   const files = active && meta ? [path.relative(meta.root, active.document.uri.fsPath).split(path.sep).join('/')] : undefined;
   const out = vscode.window.createOutputChannel('Dev-Platform'); out.show(true);
   try {
     const chat = await api('/chats', { method: 'POST', body: JSON.stringify({ title: 'VS Code: ' + prompt.slice(0, 40), repo: meta && meta.repo }) });
-    let t = await api(`/chats/${chat.id}/tasks`, { method: 'POST', body: JSON.stringify({
+    const taskBody = {
       mode, prompt, repo: meta && meta.repo, files, edit: !!meta, autoCommit: !!(meta && meta.canWrite && conf().get('autoPush')),
-      providers: providersTxt ? providersTxt.split(',').map(s => s.trim()) : undefined, manager: undefined }) });
+      providers: providersTxt ? providersTxt.split(',').map(s => s.trim()).filter(Boolean) : undefined, manager: undefined
+    };
+    if (mode === 'split') {
+      taskBody.subtasks = prompt.split(/\\r?\\n/).map(line => {
+        const pos = line.indexOf('=');
+        return pos > 0 ? { provider: line.slice(0, pos).trim(), prompt: line.slice(pos + 1).trim() } : null;
+      }).filter(x => x && x.provider && x.prompt);
+      delete taskBody.prompt;
+      if (!taskBody.subtasks.length) throw new Error('Ayrı görev için her satıra sağlayıcı=iş yaz.');
+    }
+    let t = await api(`/chats/${chat.id}/tasks`, { method: 'POST', body: JSON.stringify(taskBody) });
     out.appendLine(`Görev gönderildi (${t.id}). Sunucuda çalışıyor, VS Code'u kapatsan da devam eder.`);
     while (t.status === 'queued' || t.status === 'running') { await new Promise(r => setTimeout(r, 2500)); t = await api('/tasks/' + t.id); }
     if (t.status === 'failed') { out.appendLine('Hata: ' + t.error); return; }
