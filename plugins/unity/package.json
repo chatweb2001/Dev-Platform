@@ -1,0 +1,7 @@
+{
+  "name": "com.chatweb2001.devplatform",
+  "version": "0.1.0",
+  "displayName": "Dev-Platform",
+  "description": "Yapay zekâlara Unity projesi için görev ver; ürettikleri script/prefab/sahne dosyalarını projeye uygula.",
+  "unity": "2021.3"
+}
