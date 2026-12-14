@@ -8,10 +8,11 @@ const path = require('path');
 
 const META = '.devplatform.json';
 const conf = () => vscode.workspace.getConfiguration('devPlatform');
+let secureToken = '';
 
 async function api(p, opt = {}) {
   const server = conf().get('server').replace(/\/$/, '');
-  const r = await fetch(server + p, { ...opt, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + conf().get('token') } });
+  const r = await fetch(server + p, { ...opt, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + (secureToken || conf().get('token', '')) } });
   const text = await r.text(); let j; try { j = JSON.parse(text); } catch { j = text; }
   if (!r.ok) { const e = new Error((j && j.error) || text); e.status = r.status; e.body = j; throw e; }
   return j;
@@ -103,8 +104,16 @@ async function sendTask() {
   } catch (e) { out.appendLine('Hata: ' + e.message); }
 }
 
-function activate(context) {
+async function activate(context) {
+  secureToken = await context.secrets.get('integrationToken') || '';
   context.subscriptions.push(
+    vscode.commands.registerCommand('devPlatform.connect', async () => {
+      const value = await vscode.window.showInputBox({ prompt: 'Dev Platform web arayüzündeki VS Code / Unity anahtarını yapıştır', password: true, ignoreFocusOut: true });
+      if (!value) return;
+      await context.secrets.store('integrationToken', value.trim());
+      secureToken = value.trim();
+      vscode.window.showInformationMessage('Dev Platform bağlantısı kaydedildi (VS Code SecretStorage).');
+    }),
     vscode.commands.registerCommand('devPlatform.openRepo', () => openRepo(context).catch(e => vscode.window.showErrorMessage(e.message))),
     vscode.commands.registerCommand('devPlatform.sendTask', sendTask),
     vscode.commands.registerCommand('devPlatform.pushFile', () => { const d = vscode.window.activeTextEditor; if (d) pushFile(d.document.uri.fsPath); }),
