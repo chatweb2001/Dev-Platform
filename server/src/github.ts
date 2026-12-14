@@ -7,14 +7,14 @@ const repoAllowed = (owner: string, repo: string) =>
   !config.githubAllowedRepos.length || config.githubAllowedRepos.includes(`${owner}/${repo}`.toLowerCase());
 function validPath(p: string) {
   const parts = p.split('/');
-  return !!p && p.length <= 500 && !p.startsWith('/') && !p.includes('\\\\') && !p.includes('..') &&
+  return !!p && p.length <= 500 && !p.startsWith('/') && !p.includes(String.fromCharCode(92)) && !p.includes('..') &&
     !p.includes(':') && parts.every(x => x && x !== '.' && x !== '..') &&
     parts[0] !== '.git' && parts[0] !== '.devplatform' &&
     !/^\.env($|\.(?!example$))/i.test(parts.at(-1) ?? '');
 }
 function validBranch(branch: string) {
   return !!branch && branch.length <= 200 && !branch.startsWith('/') && !branch.endsWith('/') &&
-    !branch.includes('..') && !branch.includes('\\\\') && /^[A-Za-z0-9._/-]+$/.test(branch);
+    !branch.includes('..') && !branch.includes(String.fromCharCode(92)) && /^[A-Za-z0-9._/-]+$/.test(branch);
 }
 async function gh(userId: string | undefined, path: string, init: RequestInit = {}): Promise<any> {
   const token = userId ? readGithubToken(userId) : null;
