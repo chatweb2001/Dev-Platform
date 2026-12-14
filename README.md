@@ -10,7 +10,7 @@ Dev Platform, kullanıcı mesajını seçilen AI sağlayıcısına yönlendirir;
 
 | Parça | Yol | Görevi |
 |---|---|---|
-| Ana sunucu ve API | `server/` | Google girişi, sohbetler, görev kuyruğu, GitHub OAuth, AI sağlayıcı yönlendirme |
+| Ana sunucu ve API | `server/` | Fastify 5.12.9 tabanlı API; Google girişi, sohbetler, görev kuyruğu, GitHub OAuth ve AI yönlendirme |
 | Web arayüzü | `web/` | Sohbet, dört çalışma modu, proje seçimi, görev durumu |
 | Chrome eklentisi | `extension/` | ChatGPT, Claude, Gemini Web ve DeepSeek sayfalarına görev gönderip cevabı sunucuya geri taşır |
 | VS Code eklentisi | `plugins/vscode/` | GitHub deposunu açar, dosya değişikliklerini senkronlar ve AI görevleri gönderir |
