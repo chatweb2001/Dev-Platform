@@ -6,7 +6,16 @@ export const FILE_PROTOCOL =
   '<file path="yol/dosya.ext">\ntam dosya içeriği\n</file>\n' +
   'Dosya silmek için: <delete path="yol/dosya.ext"/>';
 
-const okPath = (p: string) => !!p && !p.startsWith('/') && !p.includes('..') && !p.includes('\\') && !p.startsWith('.git/');
+const okPath = (p: string) => {
+  if (!p || p.startsWith('/') || p.includes('\\\\') || p.includes('..') || p.includes(':')) return false;
+  const parts = p.split('/');
+  if (parts.some(x => !x || x === '.' || x === '..')) return false;
+  if (parts[0] === '.git' || parts[0] === '.devplatform') return false;
+  const base = parts[parts.length - 1].toLowerCase();
+  if (base === '.env' || (base.startsWith('.env.') && base !== '.env.example')) return false;
+  if (['id_rsa', 'id_ed25519', 'credentials.json', 'secrets.json'].includes(base)) return false;
+  return true;
+};
 
 export function parseChanges(text: string): Change[] {
   const out: Change[] = [];
