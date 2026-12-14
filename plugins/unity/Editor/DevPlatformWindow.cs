@@ -87,7 +87,7 @@ namespace DevPlatform
                         foreach (var provider in providerIds)
                         {
                             var prefix = provider.Trim() + ":";
-                            if (line.TrimStart().StartsWith(prefix, StringComparison.Ordinal))
+                            if (line.TrimStart().StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                             {
                                 var work = line.TrimStart().Substring(prefix.Length).Trim();
                                 if (work.Length > 0) assignments.Add(new SubtaskReq { provider = provider.Trim(), prompt = work });
