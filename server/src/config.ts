@@ -1,0 +1,35 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { randomBytes } from 'node:crypto';
+
+const e = process.env;
+const dataDir = e.DATA_DIR ?? './data';
+
+function secret(): string {
+  if (e.SESSION_SECRET) return e.SESSION_SECRET;
+  const f = path.join(dataDir, 'secret.key');
+  try { return fs.readFileSync(f, 'utf8'); } catch {
+    const s = randomBytes(32).toString('hex');
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(f, s);
+    return s;
+  }
+}
+
+export const config = {
+  port: Number(e.PORT ?? 3000),
+  dataDir,
+  webDir: e.WEB_DIR ?? '../web',
+  sessionSecret: secret(),
+  googleClientId: e.GOOGLE_CLIENT_ID ?? '',
+  allowDevLogin: e.ALLOW_DEV_LOGIN === '1',
+  concurrency: Number(e.TASK_CONCURRENCY ?? 2),
+  bridgeTimeoutMs: Number(e.BRIDGE_TIMEOUT_MS ?? 300000),
+  githubToken: e.GITHUB_TOKEN ?? '',
+  keys: {
+    gemini: () => process.env.GEMINI_API_KEY ?? '',
+    groq: () => process.env.GROQ_API_KEY ?? '',
+    openrouter: () => process.env.OPENROUTER_API_KEY ?? '',
+    mistral: () => process.env.MISTRAL_API_KEY ?? '',
+  },
+};
