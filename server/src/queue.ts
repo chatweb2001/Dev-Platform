@@ -1,0 +1,76 @@
+// Görev kuyruğu: görevler SUNUCUDA çalışır; sekme/uygulama kapansa da devam eder, bitince sonuç sohbete yazılır.
+// Sunucu yeniden başlarsa tamamlanmamış görevler kuyruğa geri alınır.
+import { parseChanges } from './changes.js';
+import { config } from './config.js';
+import { commitFiles, fileUrl, getAccess, getFile } from './github.js';
+import { runMode, setExtra } from './modes.js';
+import { addMessage, allTasks, getChat, getTask, saveTask } from './store.js';
+import type { Task } from './types.js';
+
+const q: string[] = [];
+let active = 0;
+
+export function enqueue(id: string) { q.push(id); pump(); }
+function pump() {
+  while (active < config.concurrency && q.length) {
+    const id = q.shift()!;
+    active++;
+    runTask(id).finally(() => { active--; pump(); });
+  }
+}
+
+async function buildContext(t: Task): Promise<string> {
+  if (!t.repo || !t.files?.length) return '';
+  const [o, r] = t.repo.split('/');
+  const branch = t.branch ?? (await getAccess(o, r)).defaultBranch;
+  let out = '', total = 0;
+  for (const p of t.files.slice(0, 30)) {
+    try {
+      const f = await getFile(o, r, p, branch);
+      if (total + f.content.length > 60000) break;
+      total += f.content.length; out += `\n--- ${p} ---\n${f.content}\n`;
+    } catch { /* dosya yoksa atla */ }
+  }
+  return out ? `Projedeki mevcut dosyalar (${t.repo}):${out}` : '';
+}
+
+// Yapay zekânın ürettiği dosya değişikliklerini GitHub'a aktar (yetki yoksa sadece görüntüleme bağlantıları)
+async function applyResult(t: Task) {
+  t.changes = parseChanges(t.result ?? '');
+  if (!t.changes.length || !t.repo) return;
+  const [o, r] = t.repo.split('/');
+  const acc = await getAccess(o, r);
+  const branch = t.branch ?? acc.defaultBranch;
+  t.readOnly = !acc.canWrite;
+  if (t.autoCommit && acc.canWrite) {
+    const res = await commitFiles(o, r, branch, `Dev-Platform: ${t.prompt.slice(0, 60).replace(/\n/g, ' ')}`,
+      t.changes.map(c => ({ path: c.path, content: c.action === 'delete' ? null : c.content })));
+    t.commit = res.url;
+  } else {
+    t.viewLinks = t.changes.map(c => fileUrl(o, r, branch, c.path));
+  }
+}
+
+async function runTask(id: string) {
+  const t = getTask(id);
+  if (!t) return;
+  t.status = 'running'; saveTask(t);
+  const chat = getChat(t.chatId);
+  const past = chat ? chat.messages.slice(Math.max(0, t.historyLen - 20), t.historyLen) : [];
+  try {
+    setExtra(t, await buildContext(t));
+    t.result = await runMode(t, past.map(m => ({ role: m.role, content: m.content })));
+    t.status = 'done';
+    if (t.edit || t.autoCommit) {
+      try { await applyResult(t); } catch (e) { t.error = `GitHub aktarımı başarısız: ${(e as Error).message}`; }
+    }
+    if (chat) addMessage(chat, { role: 'assistant', content: t.result, provider: t.mode });
+  } catch (e) {
+    t.status = 'failed'; t.error = (e as Error).message;
+  }
+  saveTask(t);
+}
+
+export function resumeUnfinished() {
+  for (const t of allTasks()) if (t.status === 'queued' || t.status === 'running') { t.status = 'queued'; enqueue(t.id); }
+}
