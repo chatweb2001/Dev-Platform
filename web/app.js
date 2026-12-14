@@ -1,6 +1,6 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-let token = localStorage.getItem('dp_token') || '', chatId = null, timer = null;
+let token = localStorage.getItem('dp_token') || '', chatId = null, timer = null, githubConnected = false;
 
 async function api(path, opt = {}) {
   const r = await fetch(path, { ...opt, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) } });
@@ -38,9 +38,9 @@ async function start() {
   $('#login').classList.add('hide'); $('#app').classList.remove('hide');
   $('#outBtn').classList.remove('hide'); $('#extBtn').classList.remove('hide');
   $('#who').textContent = (await api('/me')).email;
-  const provs = await api('/providers');
-  $('#provs').innerHTML = provs.map(p =>
-    `<label title="${esc(p.label)}"><input type="checkbox" name="prov" value="${esc(p.id)}" ${p.available && p.kind === 'api' ? '' : ''}> ${esc(p.id)}${p.available ? '' : ' (anahtar yok)'}</label>`).join('');
+  $('#ghBtn').classList.remove('hide');
+  await refreshGithubStatus();
+  await refreshProviders();
   await loadChats();
 }
 $('#outBtn').onclick = logout;
@@ -48,6 +48,37 @@ $('#extBtn').onclick = async () => {
   const t = (await api('/auth/extension-token', { method: 'POST' })).token;
   prompt('Chrome eklentisine yapıştır (1 yıl geçerli, sadece köprü için):', t);
 };
+
+
+async function refreshGithubStatus() {
+  try {
+    const status = await api('/auth/github/status');
+    githubConnected = !!status.connected;
+    $('#ghBtn').textContent = githubConnected ? 'GitHub: ' + status.login : 'GitHub hesabını bağla';
+    $('#ghBtn').title = githubConnected ? 'GitHub hesabını ayırmak için tıkla' : 'Kendi GitHub hesabınla OAuth bağlantısı kur';
+  } catch (e) { $('#ghBtn').textContent = 'GitHub bağlantı durumu alınamadı'; }
+}
+async function refreshProviders() {
+  const provs = await api('/providers');
+  $('#provs').innerHTML = provs.map(p => {
+    const site = p.siteUrl ? ` · <a href="${esc(p.siteUrl)}" target="_blank" rel="noopener noreferrer">AI sitesini aç / giriş yap</a>` : '';
+    const state = p.kind === 'bridge' ? (p.connected ? ' · bağlı' : ' · Chrome eklentisini bekliyor') : (p.available ? ' · API hazır' : ' · API anahtarı yok');
+    return `<label title="${esc(p.label)}"><input type="checkbox" name="prov" value="${esc(p.id)}" ${p.available ? '' : 'disabled'}> ${esc(p.id)}${state}${site}</label>`;
+  }).join('');
+}
+$('#ghBtn').onclick = async () => {
+  try {
+    if (githubConnected) {
+      if (!confirm('GitHub hesabı Dev Platform bağlantısından ayrılsın mı?')) return;
+      await api('/auth/github', { method: 'DELETE' });
+      await refreshGithubStatus();
+      return;
+    }
+    const result = await api('/auth/github/start', { method: 'POST', body: JSON.stringify({}) });
+    location.href = result.url;
+  } catch (e) { alert(e.message); }
+};
+$('#providerRefresh').onclick = () => refreshProviders().catch(e => { $('#err').textContent = e.message; });
 
 async function loadChats() {
   const list = await api('/chats');
@@ -73,7 +104,8 @@ async function renderChat() {
     let s = `Görev ${t.mode} · ${t.status}` + (t.subtasks.length ? ' · ' + t.subtasks.map(x => `${x.provider}:${x.status}`).join(', ') : '');
     if (t.error) s += ' · hata: ' + t.error;
     if (t.commit) s += ` · <a href="${esc(t.commit)}" target="_blank">commit</a>`;
-    if (t.readOnly && t.viewLinks?.length) s += ' · yazma yetkisi yok, dosyalar: ' + t.viewLinks.map(l => `<a href="${esc(l)}" target="_blank">${esc(l.split('/').pop())}</a>`).join(', ');
+    if (t.readOnly && t.viewLinks?.length) s += ' · yazma yetkisi yok, görüntüle: ' + t.viewLinks.map(l => `<a href="${esc(l)}" target="_blank" rel="noopener noreferrer">${esc(l.split('/').pop())}</a>`).join(', ');
+    else if (t.viewLinks?.length) s += ' · dosyaları görüntüle: ' + t.viewLinks.map(l => `<a href="${esc(l)}" target="_blank" rel="noopener noreferrer">${esc(l.split('/').pop())}</a>`).join(', ');
     return `<div class="task">${s}</div>`;
   }).join('');
   const box = $('#msgs'), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
