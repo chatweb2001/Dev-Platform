@@ -91,7 +91,7 @@ async function sendTask() {
       providers: providersTxt ? providersTxt.split(',').map(s => s.trim()).filter(Boolean) : undefined, manager: undefined
     };
     if (mode === 'split') {
-      taskBody.subtasks = prompt.split(/\\r?\\n/).map(line => {
+      taskBody.subtasks = prompt.split(/\r?\n/).map(line => {
         const pos = line.indexOf('=');
         return pos > 0 ? { provider: line.slice(0, pos).trim(), prompt: line.slice(pos + 1).trim() } : null;
       }).filter(x => x && x.provider && x.prompt);
