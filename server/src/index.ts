@@ -3,7 +3,7 @@ import path from 'node:path';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import { signOAuthState, signToken, verifyGoogle, verifyOAuthState, verifyToken } from './auth.js';
-import { pendingBridge, pullBridge, pushBridge } from './bridge.js';
+import { pendingBridge, pullBridge, pushBridge, touchBridge } from './bridge.js';
 import { config } from './config.js';
 import { commitFiles, fileUrl, getAccess, getFile, getTree, githubProfile } from './github.js';
 import { firstApiProvider, listProviders } from './providers.js';
@@ -176,6 +176,11 @@ app.get('/tasks/:id', async (req, reply) => {
 });
 
 // ---- Chrome eklentisi köprüsü ----
+app.post('/bridge/heartbeat', async (req) => {
+  const sites = (req.body as { sites?: string[] } | undefined)?.sites ?? [];
+  touchBridge(uid(req), sites);
+  return { ok: true };
+});
 app.get('/bridge/pull', async (req, reply) => {
   const sites = String((req.query as any).sites ?? '').split(',').filter(Boolean);
   const job = pullBridge(uid(req), sites);
