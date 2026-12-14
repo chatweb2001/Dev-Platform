@@ -1,53 +1,181 @@
 # Dev Platform
 
-Bu dev bir platform için kullanilmiş depo.
+**Web + Chrome AI köprüsü + GitHub proje alanı + VS Code + Unity + Minecraft araçları.**
 
-## Amaç
-Windows masaüstünden yönetilen, isteğe bağlı uzak sunucuya bağlanabilen AI geliştirme merkezi. Chrome, VS Code, Unity ve Minecraft bağlantıları üzerinden görevleri merkezi API'ye iletir.
+Dev Platform, kullanıcı mesajını seçilen AI sağlayıcısına yönlendirir; cevabı, sohbeti ve arka plandaki görevi sunucuda saklar. GitHub dosyalarını okur, AI tarafından üretilen dosya değişikliklerini doğrular ve kullanıcının GitHub hesabında yazma izni varsa seçili depoya aktarır.
 
-## İlk sürüm kapsamı
-- Node.js REST API
-- PostgreSQL görev kayıtları
-- Redis + BullMQ arka plan kuyruğu
-- OpenAI uyumlu API kullanan worker
-- Electron + React masaüstü başlangıç arayüzü
-- Chrome Manifest V3 seçili metin gönderici
-- VS Code seçili kod/görev gönderici
-- Unity Editor seçili nesne gönderici başlangıcı
-- Minecraft Paper entegrasyon yönergesi
+> Bu depo çalışan bir başlangıç uygulaması ve entegrasyon iskeletidir; ticari ölçekte, çok sunuculu üretim sistemi olarak henüz doğrulanmamıştır. Özellikle Minecraft özel karakter modeli üretimi ve gerçek oyun içi canlı simülasyon bu sürümde tamamlanmış değildir.
 
-> Bu depo başlangıç altyapısıdır. Chrome/VS Code/Unity bağlantıları görev gönderir; uygulamalarda otomatik ve sınırsız işlem yapmaz. Dosya değiştirme, komut çalıştırma veya oyun dünyasına müdahale gibi işlemler için izin ve kullanıcı onayı eklenmelidir.
+## 1. Mimari
 
-## Windows 10/11 hızlı kurulum
-Gereksinimler: Node.js 20+, pnpm 9+, Docker Desktop.
+| Parça | Yol | Görevi |
+|---|---|---|
+| Ana sunucu ve API | `server/` | Google girişi, sohbetler, görev kuyruğu, GitHub OAuth, AI sağlayıcı yönlendirme |
+| Web arayüzü | `web/` | Sohbet, dört çalışma modu, proje seçimi, görev durumu |
+| Chrome eklentisi | `extension/` | ChatGPT, Claude, Gemini Web ve DeepSeek sayfalarına görev gönderip cevabı sunucuya geri taşır |
+| VS Code eklentisi | `plugins/vscode/` | GitHub deposunu açar, dosya değişikliklerini senkronlar ve AI görevleri gönderir |
+| Unity eklentisi | `plugins/unity/` | Seçili script'leri bağlama ekler; AI dosyalarını Unity projesine uygular |
+| Minecraft üreticisi | `plugins/minecraft/` | Veri/kaynak paketi, blok, eşya, zırh, yapı, harita ve önizleme üretir |
+| Masaüstü uygulaması | `apps/desktop/` | Aynı Dev Platform web uygulamasını Electron penceresinde açar |
 
-PowerShell:
+`apps/server`, `apps/worker`, `apps/chrome-extension` ve `integrations/` klasörleri önceki deneme/örnek bağlantılarıdır. Ana çalışan sistemin sunucusu `server/`, Chrome eklentisi `extension/`, VS Code bağlantısı `plugins/vscode/` yoludur.
+
+## 2. Dört AI çalışma modu
+
+1. **Tekli:** Seçilen tek AI görevi yapar.
+2. **Birlikte:** Birden fazla AI aynı görevi ayrı ayrı yanıtlar; sunucu yanıtları birleştirir.
+3. **Farklı görevler:** Her AI'ya ayrı görev verilir. Her satır `sağlayıcı: görev` biçimindedir. Örnek: `web:claude: UI tasarla` değil, `web:claude: UI tasarla` yerine sağlayıcı kimliği ve görevini ayıran tek iki nokta kullanın: `web:claude: UI tasarla`.
+4. **Yönetici + çalışanlar:** Bir AI planı çıkarır, diğer seçilen AI'lara işler dağıtır ve sonuçları toparlar.
+
+Görevler sunucu tarafında yürütülür. Web sayfasını, Chrome sekmesini veya Electron penceresini kapatmak işi durdurmaz. Sunucu açık kaldığı sürece görev devam eder. Görev ve sohbet verileri sunucunun kalıcı veri klasörüne yazılır; sunucu yeniden başladığında `queued/running` görevler kuyruğa alınır.
+
+## 3. AI sağlayıcıları ve ücretsiz kullanım
+
+İki bağlantı şekli vardır:
+
+- **API sağlayıcıları:** Gemini API, Groq, OpenRouter ve Mistral. Sunucunun `server/.env` dosyasına kendi API anahtarını girersin.
+- **Web sağlayıcıları:** ChatGPT, Claude.ai, Gemini Web ve DeepSeek. Bunlar Chrome eklentisi üzerinden kullanıcının kendi tarayıcı oturumuyla çalışır.
+
+Ücretsiz kullanım sınırsız veya garanti değildir. Ücretsiz API modellerinde istek/gün kotası, model erişimi ve hesap uygunluğu sağlayıcı tarafından belirlenir. Örneğin OpenRouter ücretsiz model yönlendiricisi ücretsiz modelleri seçebilir ama ücretsiz kullanım oran sınırlıdır; Gemini API ücretsiz katmanı da her proje/hesap için garanti değildir. Güncel kotaları sağlayıcının kendi panelinden kontrol et.
+
+- OpenRouter ücretsiz modeller: https://openrouter.ai/collections/free-models
+- OpenRouter Free Router: https://openrouter.ai/openrouter/free
+- Groq API oran sınırları: https://console.groq.com/docs/rate-limits
+- Gemini API modelleri ve kullanım koşulları: https://ai.google.dev/gemini-api/docs
+
+Chrome köprüsü giriş sayfasını açabilir ve uygun olduğunda “Google ile devam et” düğmesini tetikleyebilir; hesap oluşturma, şifre girme, CAPTCHA veya ek güvenlik onayı kullanıcı tarafından tamamlanır. Eklenti giriş korumalarını aşmaz ve yeni Google/AI hesabı otomatik oluşturmaz. Web sitelerinin arayüzü değiştiğinde `extension/content.js` seçicilerinin güncellenmesi gerekebilir.
+
+## 4. Windows'ta yerel çalıştırma
+
+Gereksinimler:
+- Windows 10/11
+- Node.js 20.6 veya üzeri
+- Chrome
+- Git
+- VS Code / Unity / Minecraft yalnızca ilgili entegrasyonu kullanacaksan
+
+PowerShell'de depo kök dizininde:
+
 ```powershell
-corepack enable
-pnpm install
-Copy-Item .env.example .env
-docker compose up -d
-pnpm db:migrate
-```
-Ayrı terminallerde:
-```powershell
+Copy-Item server/.env.example server/.env
+notepad server/.env
+pnpm install:server
 pnpm dev:server
-pnpm dev:worker
-pnpm dev:desktop
 ```
 
-API: `http://127.0.0.1:8787`
+Sunucu varsayılan olarak `http://localhost:3000` adresinde açılır. Tarayıcıda bu adresi aç.
 
-`.env` içindeki `DEV_PLATFORM_API_TOKEN` değerini uzun ve rastgele bir sırla değiştirin. AI görevleri için `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` alanlarını doldurun. Sağlayıcı ayarlanmamışsa görev `needs_configuration` durumuna geçer.
+### Google ile giriş
 
-## Klasörler
-- `apps/server`: API ve veritabanı migration
-- `apps/worker`: AI görev işleyicisi
-- `apps/desktop`: Electron/React arayüzü
-- `apps/chrome-extension`: Chrome eklentisi
-- `integrations/vscode-extension`: VS Code eklentisi
-- `integrations/unity`: Unity Editor C# bağlantısı
-- `integrations/minecraft-paper`: Paper eklenti planı
+Google Cloud Console'da bir **OAuth Client ID / Web application** oluştur. Uygulamanın yayınlanacağı adresi Authorized JavaScript origins listesine ekle ve üretilen Client ID'yi `GOOGLE_CLIENT_ID` alanına yaz. İzin verilen e-posta adreslerini sınırlamak için `ALLOWED_EMAILS` alanına virgülle ayırarak ekle. Boş bırakırsan doğrulanmış Google hesabı olan kişiler kayıt olabilir.
 
-## Uzak sunucu güvenliği
-Uzak kullanımda HTTPS kullanın; API'yi internete doğrudan açmayın. PostgreSQL ve Redis portlarını genel internete açmayın. CORS'u yalnızca izin verilen istemcilere kısıtlayın. Gerçek çok kullanıcılı dağıtım öncesinde kullanıcı kimlik doğrulaması, rol/izin sistemi, denetim kayıtları, hız sınırı ve secret rotasyonu eklenmelidir. `.env` dosyasını GitHub'a yüklemeyin.
+Yerel deneme için Google ayarı yapmadan:
+- `NODE_ENV=development`
+- `ALLOW_DEV_LOGIN=1`
+
+değerlerini kullanabilirsin. Bu geliştirici girişi internete açık üretim sisteminde etkinleştirilmemelidir.
+
+## 5. GitHub hesabını bağlama
+
+Dev Platform'daki **GitHub hesabını bağla** düğmesi, her kullanıcının kendi GitHub OAuth bağlantısını kurar. Sunucu, token'ı `server/data/github-credentials.json` içinde AES-GCM ile şifreli saklar; şifreleme anahtarı `SESSION_SECRET` değerinden türetilir.
+
+GitHub OAuth App oluştururken:
+- Homepage URL: Dev Platform adresin
+- Authorization callback URL: `https://SENIN-DOMAININ/auth/github/callback`
+- `GITHUB_OAUTH_CLIENT_ID` ve `GITHUB_OAUTH_CLIENT_SECRET` değerlerini sunucu ortamına gir.
+- `GITHUB_OAUTH_CALLBACK_URL` alanı GitHub ayarındaki callback adresiyle karakter karakter aynı olmalı.
+
+Varsayılan `GITHUB_OAUTH_SCOPE=public_repo` yalnızca herkese açık depolar için gerekli erişimi ister. Özel depolarla çalışacaksan `repo` kapsamını seçmen gerekir; bu daha geniş izin verir. Yalnızca güvendiğin sunucuya bu erişimi ver.
+
+Kullanıcının gerçek GitHub hesabının depo izinleri kontrol edilir. Yazma izni yoksa sistem commit atmaz; bunun yerine görüntülenebilir GitHub dosya bağlantıları sunar. Bağlantısı olmayan kullanıcı herkese açık depoları salt okunur görüntüleyebilir; özel depolar için GitHub bağlantısı gerekir.
+
+Sadece belirli depoların kullanılmasını istiyorsan `GITHUB_ALLOWED_REPOS=chatweb2001/Dev-Platform,owner/other-repo` biçiminde bir izin listesi tanımla.
+
+## 6. Chrome eklentisi kurulumu
+
+1. Dev Platform web sayfasına giriş yap.
+2. **Chrome eklenti anahtarı** düğmesine basıp anahtarı kopyala.
+3. Chrome'da `chrome://extensions` adresini aç ve Developer mode'u etkinleştir.
+4. **Load unpacked** seçip depodaki `extension/` klasörünü göster.
+5. Eklenti simgesinden sunucu adresini ve anahtarı gir. Yerelde `http://localhost:3000`, uzak sunucuda HTTPS adresini kullan.
+6. Kullanacağın ChatGPT, Claude, Gemini ve DeepSeek seçeneklerini işaretle ve kaydet.
+7. İlgili AI sayfasında oturum aç. Web arayüzünde **AI bağlantılarını yenile** düğmesine bas; bağlantılı sağlayıcılar seçilebilir görünür.
+
+Eklenti anahtarı yalnızca Chrome köprüsü uç noktalarına erişir. VS Code/Unity için ayrı entegrasyon anahtarı üret. Chrome depolamasındaki anahtarı paylaşılan bilgisayarlarda kullanma.
+
+Eklenti desteklenmeyen veya bağlı olmayan bir AI için doğrudan web sayfası bağlantısı gösterir; otomatik görev gönderimi için o siteye yönelik Chrome köprüsünün açık ve giriş yapılmış olması gerekir.
+
+## 7. VS Code
+
+1. VS Code'da `plugins/vscode/` klasörünü VS Code eklentisi olarak paketle.
+2. İstersen `npm install -g @vscode/vsce` ardından `cd plugins/vscode; vsce package` komutuyla VSIX üret ve VS Code'a yükle.
+3. Web arayüzünde **VS Code / Unity anahtarı** düğmesine bas.
+4. VS Code Command Palette içinden **Dev-Platform: Hesabımı bağla** komutunu açıp anahtarı yapıştır.
+5. **GitHub projesini aç** komutuyla `owner/repo` yaz. Depo yerel çalışma klasörüne indirilir.
+6. Dosyaları düzenle. `devPlatform.autoPush` etkinse kaydettiğin dosyalar GitHub'a aktarılır. İstersen bu ayarı kapatıp elle aktarım komutunu kullan.
+
+Eklenti anahtarı VS Code SecretStorage'da saklanır. GitHub işlemleri web'de bağladığın kullanıcı GitHub hesabının yetkileriyle yapılır.
+
+## 8. Unity
+
+Unity Package Manager > **Add package from disk** üzerinden `plugins/unity/package.json` dosyasını seç. Unity'de **Window > Dev-Platform** menüsünü aç:
+- Sunucu adresini gir.
+- Web arayüzünden oluşturduğun VS Code/Unity entegrasyon anahtarını gir.
+- GitHub deposunu seç.
+- AI sağlayıcılarını belirt.
+- Seçili script'leri bağlama ekle ve görev gönder.
+
+Üretilen dosyalar için güvenlik sınırı olarak yalnızca Unity projesindeki `Assets/` veya `Packages/` dizinlerine yazılır. Otomatik GitHub aktarımı seçeneği ayrıca etkinleştirilmelidir.
+
+## 9. Minecraft üreticisi
+
+Mevcut araç Java Edition için veri paketi ve kaynak paketi çıktısı üretir. Örnek tanım dosyası:
+
+`plugins/minecraft/spec.example.json`
+
+PowerShell'de depo kök dizininden:
+
+```powershell
+node plugins/minecraft/generate.mjs plugins/minecraft/spec.example.json out
+node plugins/minecraft/test.mjs plugins/minecraft/spec.example.json out
+```
+
+Çıktı klasöründe:
+- `*_datapack/`: fonksiyonlar, tarifler ve dünya/yapı işlemleri
+- `*_resourcepack/`: eşya/blok/zırh dokuları ve ses dosyaları
+- `preview.html`: izometrik yapı/harita önizlemesi, dokular, animasyon kareleri ve ses oynatımı
+
+Örnek tanım; küçük/büyük arazi haritası, katmanlı dünya oluşturma, yapı komutları, özel eşya/blok dokuları, zırh, animasyonlu doku ve ses alanlarını kapsar. Üretilen paketi Minecraft'ın ilgili dünya klasörlerine kurup gerçek oyun içinde ayrıca test et.
+
+**Bu sürümün Minecraft sınırı:** özel mob/oyuncu karakteri için tam 3D model-rig/animasyon üretimi ve canlı oyun motoru içi simülasyon henüz uygulanmış değildir. `preview.html` izometrik bir önizlemedir; gerçek Minecraft istemcisinin yerine geçmez.
+
+## 10. Uzak sunucu / Docker
+
+Sunucunun veri klasörü kalıcı tutulmalıdır. Önce örnek ortam dosyasını kopyala ve doldur:
+
+```powershell
+Copy-Item server/.env.example server/.env
+notepad server/.env
+docker compose up -d --build
+docker compose logs -f
+```
+
+Compose servisi `127.0.0.1:3000` üzerinde dinler; genel internete doğrudan açılmaz. Uzak cihazlardan erişmek için alan adı, HTTPS ve ters proxy (Caddy/Nginx) kur. Google OAuth origin ve GitHub callback ayarlarında HTTPS alan adını kullan. Veriler `dev_platform_data` Docker volume içinde kalır.
+
+### Veri ve ölçek sınırları
+
+Bu başlangıç sürümünde sohbet/görev kayıtları JSON dosyasında, görev kuyruğu tek Node.js sunucu sürecindedir. Docker volume ile tek sunucuda kalıcıdır ve yeniden başlatmada tamamlanmamış görevler yeniden kuyruğa alınır. Birden fazla sunucu örneği, yüksek eşzamanlı kullanıcı sayısı veya yüksek güvenilirlik hedefi için JSON depo ve bellek kuyruğu PostgreSQL + kalıcı Redis/BullMQ altyapısına taşınmalıdır.
+
+## 11. Güvenlik notları
+
+- `server/.env` dosyasını Git'e ekleme; `.dockerignore` Docker imajına kopyalanmasını engeller.
+- `SESSION_SECRET` sabit ve güçlü olmalı. Boş bırakılırsa `server/data/secret.key` otomatik üretilir; veri volume'unu koru. Secret değişirse şifrelenmiş GitHub token'ları çözülemez ve hesapların yeniden bağlanması gerekir.
+- İnternet üzerinden daima HTTPS kullan.
+- GitHub OAuth izin kapsamını ihtiyacın olan en düşük seviyede tut.
+- AI'nın ürettiği dosya yolları, gizli anahtar dosyaları ve sistem dizinlerine yazmayı engelleyen sunucu doğrulamasından geçer.
+- Otomatik commit ve otomatik VS Code senkronizasyonunu yalnızca güvendiğin depolarda aç.
+- Eklenti, AI web sitelerinin arayüz seçicilerine bağlıdır; site güncellemeleri sonrası manuel bakım gerekebilir.
+
+## Durum
+
+Ana web/Chrome/GitHub/VS Code/Unity/Minecraft başlangıç parçaları depoda bulunur. Bu commit serisinde kullanıcı başına GitHub OAuth, şifreli token saklama, sunucu/masaüstü tek oturum yaklaşımı, Chrome sağlayıcı durumları ve kalıcı Docker volume yapılandırması eklendi. Gerçek Windows/Chrome/Unity/Minecraft kurulum testi bu ortamda yapılmadı; ilk çalıştırmada CI ve kullanıcı ortamındaki hatalar ayrıca giderilmelidir.
