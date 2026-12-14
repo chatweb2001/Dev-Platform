@@ -10,7 +10,7 @@
   @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --line:#2e2e36; --acc:#8b86ff; --card:#1f1f25; } }
   * { box-sizing: border-box; }
   body { margin:0; font:14px system-ui,sans-serif; background:var(--bg); color:var(--fg); height:100vh; display:flex; flex-direction:column; }
-  header { display:flex; gap:8px; align-items:center; padding:8px 12px; border-bottom:1px solid var(--line); }
+  header { display:flex; gap:8px; align-items:center; padding:8px 12px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
   header b { flex:1; }
   main { flex:1; display:flex; min-height:0; }
   aside { width:240px; border-right:1px solid var(--line); overflow:auto; padding:8px; }
@@ -18,6 +18,7 @@
   .chat:hover, .chat.on { background:var(--card); }
   section { flex:1; display:flex; flex-direction:column; min-width:0; }
   #msgs { flex:1; overflow:auto; padding:12px; }
+  #provs a { font-size:11px; }
   .m { margin:0 0 10px; padding:8px 10px; border-radius:8px; background:var(--card); white-space:pre-wrap; word-break:break-word; }
   .m.user { border-left:3px solid var(--acc); }
   .task { font-size:12px; color:var(--mut); margin:0 0 10px; }
@@ -36,6 +37,8 @@
 <header>
   <b>Dev-Platform</b>
   <span id="who"></span>
+  <button id="ghBtn" class="hide">GitHub hesabını bağla</button>
+  <button id="providerRefresh" class="hide">AI bağlantılarını yenile</button>
   <button id="extBtn" class="hide">Eklenti anahtarı</button>
   <button id="outBtn" class="hide">Çıkış</button>
 </header>
