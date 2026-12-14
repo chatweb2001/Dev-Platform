@@ -7,7 +7,7 @@ const repoAllowed = (owner: string, repo: string) =>
   !config.githubAllowedRepos.length || config.githubAllowedRepos.includes(`${owner}/${repo}`.toLowerCase());
 function validPath(p: string) {
   const parts = p.split('/');
-  return !!p && p.length <= 500 && !p.startsWith('/') && !p.includes(String.fromCharCode(92)) && !p.includes('..') &&
+  return !!p && p.length <= 500 && !p.startsWith('/') && !p.includes(String.fromCharCode(92)) &&
     !p.includes(':') && parts.every(x => x && x !== '.' && x !== '..') &&
     parts[0] !== '.git' && parts[0] !== '.devplatform' &&
     !/^\.env($|\.(?!example$))/i.test(parts.at(-1) ?? '');
