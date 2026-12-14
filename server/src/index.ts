@@ -2,14 +2,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
-import { signToken, verifyGoogle, verifyToken } from './auth.js';
+import { signOAuthState, signToken, verifyGoogle, verifyOAuthState, verifyToken } from './auth.js';
 import { pendingBridge, pullBridge, pushBridge } from './bridge.js';
 import { config } from './config.js';
-import { commitFiles, fileUrl, getAccess, getFile, getTree } from './github.js';
+import { commitFiles, fileUrl, getAccess, getFile, getTree, githubProfile } from './github.js';
 import { firstApiProvider, listProviders } from './providers.js';
 import { enqueue, resumeUnfinished } from './queue.js';
 import { addMessage, createChat, createTask, deleteChat, getChat, getTask, getUser, listChats, tasksOfChat, upsertUser } from './store.js';
 import type { Mode } from './types.js';
+import { removeGithubToken, saveGithubToken } from './credentials.js';
 
 const app = Fastify({ logger: true, bodyLimit: 20 * 1024 * 1024 });
 await app.register(cors, { origin: true });
@@ -48,7 +49,49 @@ app.post('/auth/dev', async (req, reply) => {
   return { token: signToken(u.id, 'session', SESSION), user: u };
 });
 
-const PUBLIC = new Set(['/', '/app.js', '/health', '/config', '/auth/google', '/auth/dev']);
+
+app.post('/auth/github/start', async (req, reply) => {
+  if (!config.githubOAuthClientId || !config.githubOAuthClientSecret)
+    return reply.code(503).send({ error: 'Sunucuda GITHUB_OAUTH_CLIENT_ID ve GITHUB_OAUTH_CLIENT_SECRET ayarlanmalı.' });
+  const url = new URL('https://github.com/login/oauth/authorize');
+  url.searchParams.set('client_id', config.githubOAuthClientId);
+  url.searchParams.set('redirect_uri', config.githubOAuthCallbackUrl);
+  url.searchParams.set('scope', config.githubOAuthScope);
+  url.searchParams.set('state', signOAuthState(uid(req)));
+  return { url: url.toString() };
+});
+app.get('/auth/github/callback', async (req, reply) => {
+  const q = req.query as { code?: string; state?: string; error?: string };
+  const userId = verifyOAuthState(q.state ?? '');
+  if (!userId || !q.code || q.error) return reply.redirect('/?github=error');
+  try {
+    const response = await fetch('https://github.com/login/oauth/access_token', {
+      method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json' },
+      body: JSON.stringify({ client_id: config.githubOAuthClientId, client_secret: config.githubOAuthClientSecret, code: q.code, redirect_uri: config.githubOAuthCallbackUrl })
+    });
+    const result = await response.json() as { access_token?: string; error?: string };
+    if (!response.ok || !result.access_token) throw new Error(result.error ?? 'GitHub token alınamadı');
+    const profileResponse = await fetch('https://api.github.com/user', {
+      headers: { authorization: 'Bearer ' + result.access_token, accept: 'application/vnd.github+json' }
+    });
+    if (!profileResponse.ok) throw new Error('GitHub profili doğrulanamadı');
+    saveGithubToken(userId, result.access_token);
+    return reply.redirect('/?github=connected');
+  } catch (error) {
+    req.log.error(error);
+    return reply.redirect('/?github=error');
+  }
+});
+app.get('/auth/github/status', async (req) => {
+  const profile = await githubProfile(uid(req));
+  return profile ? { connected: true, login: profile.login, htmlUrl: profile.html_url } : { connected: false };
+});
+app.delete('/auth/github', async (req) => {
+  removeGithubToken(uid(req));
+  return { connected: false };
+});
+
+const PUBLIC = new Set(['/', '/app.js', '/health', '/config', '/auth/google', '/auth/dev', '/auth/github/callback']);
 app.addHook('preHandler', async (req, reply) => {
   const url = req.url.split('?')[0];
   if (req.method === 'OPTIONS' || PUBLIC.has(url)) return;
@@ -142,22 +185,22 @@ app.post('/bridge/push', async (req, reply) => {
 
 // ---- GitHub (proje verisini çek, değişiklikleri anlık aktar) ----
 app.get('/github/:owner/:repo/access', async (req) => {
-  const { owner, repo } = req.params as any; return getAccess(owner, repo);
+  const { owner, repo } = req.params as any; return getAccess(owner, repo, uid(req));
 });
 app.get('/github/:owner/:repo/tree', async (req) => {
   const { owner, repo } = req.params as any;
-  const ref = (req.query as any).ref ?? (await getAccess(owner, repo)).defaultBranch;
-  return getTree(owner, repo, ref);
+  const ref = (req.query as any).ref ?? (await getAccess(owner, repo, uid(req))).defaultBranch;
+  return getTree(owner, repo, ref, uid(req));
 });
 app.get('/github/:owner/:repo/file', async (req) => {
   const { owner, repo } = req.params as any; const q = req.query as any;
-  const ref = q.ref ?? (await getAccess(owner, repo)).defaultBranch;
-  return getFile(owner, repo, q.path, ref);
+  const ref = q.ref ?? (await getAccess(owner, repo, uid(req))).defaultBranch;
+  return getFile(owner, repo, q.path, ref, uid(req));
 });
 app.post('/github/:owner/:repo/commit', async (req, reply) => {
   const { owner, repo } = req.params as any;
   const b = req.body as { branch?: string; message: string; files: { path: string; content: string | null }[] };
-  const acc = await getAccess(owner, repo);
+  const acc = await getAccess(owner, repo, uid(req));
   const branch = b.branch ?? acc.defaultBranch;
   if (!acc.canWrite) {
     return reply.code(403).send({
@@ -165,7 +208,7 @@ app.post('/github/:owner/:repo/commit', async (req, reply) => {
       fileUrls: b.files.map(f => fileUrl(owner, repo, branch, f.path)),
     });
   }
-  return commitFiles(owner, repo, branch, b.message, b.files);
+  return commitFiles(owner, repo, branch, b.message, b.files, uid(req));
 });
 
 resumeUnfinished();
