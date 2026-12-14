@@ -7,10 +7,13 @@ const repoAllowed = (owner: string, repo: string) =>
   !config.githubAllowedRepos.length || config.githubAllowedRepos.includes(`${owner}/${repo}`.toLowerCase());
 function validPath(p: string) {
   const parts = p.split('/');
+  const base = (parts.at(-1) ?? '').toLowerCase();
+  const forbidden = ['.env', 'id_rsa', 'id_ed25519', 'credentials.json', 'secrets.json'];
+  const secretExt = /\\.(pem|key|p12|pfx|mobileprovision)$/i.test(base);
   return !!p && p.length <= 500 && !p.startsWith('/') && !p.includes(String.fromCharCode(92)) &&
     !p.includes(':') && parts.every(x => x && x !== '.' && x !== '..') &&
-    parts[0] !== '.git' && parts[0] !== '.devplatform' &&
-    !/^\.env($|\.(?!example$))/i.test(parts.at(-1) ?? '');
+    !parts.some(x => ['.git', '.devplatform', '.ssh', '.aws', '.azure', 'secrets'].includes(x.toLowerCase())) &&
+    !forbidden.includes(base) && !secretExt && !(base.startsWith('.env.') && base !== '.env.example');
 }
 function validBranch(branch: string) {
   return !!branch && branch.length <= 200 && !branch.startsWith('/') && !branch.endsWith('/') &&
