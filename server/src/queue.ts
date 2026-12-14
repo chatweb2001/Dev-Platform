@@ -22,11 +22,11 @@ function pump() {
 async function buildContext(t: Task): Promise<string> {
   if (!t.repo || !t.files?.length) return '';
   const [o, r] = t.repo.split('/');
-  const branch = t.branch ?? (await getAccess(o, r)).defaultBranch;
+  const branch = t.branch ?? (await getAccess(o, r, t.userId)).defaultBranch;
   let out = '', total = 0;
   for (const p of t.files.slice(0, 30)) {
     try {
-      const f = await getFile(o, r, p, branch);
+      const f = await getFile(o, r, p, branch, t.userId);
       if (total + f.content.length > 60000) break;
       total += f.content.length; out += `\n--- ${p} ---\n${f.content}\n`;
     } catch { /* dosya yoksa atla */ }
@@ -39,12 +39,12 @@ async function applyResult(t: Task) {
   t.changes = parseChanges(t.result ?? '');
   if (!t.changes.length || !t.repo) return;
   const [o, r] = t.repo.split('/');
-  const acc = await getAccess(o, r);
+  const acc = await getAccess(o, r, t.userId);
   const branch = t.branch ?? acc.defaultBranch;
   t.readOnly = !acc.canWrite;
   if (t.autoCommit && acc.canWrite) {
     const res = await commitFiles(o, r, branch, `Dev-Platform: ${t.prompt.slice(0, 60).replace(/\n/g, ' ')}`,
-      t.changes.map(c => ({ path: c.path, content: c.action === 'delete' ? null : c.content })));
+      t.changes.map(c => ({ path: c.path, content: c.action === 'delete' ? null : c.content }), t.userId);
     t.commit = res.url;
   } else {
     t.viewLinks = t.changes.map(c => fileUrl(o, r, branch, c.path));
