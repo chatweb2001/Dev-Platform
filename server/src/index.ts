@@ -33,14 +33,18 @@ app.get('/config', async () => ({ googleClientId: config.googleClientId, devLogi
 app.post('/auth/google', async (req, reply) => {
   const g = await verifyGoogle(String((req.body as any)?.idToken ?? ''));
   if (!g) return reply.code(401).send({ error: 'Google girişi doğrulanamadı' });
-  const u = upsertUser(g.email, g.name);
+  if (config.allowedEmails.length && !config.allowedEmails.includes(g.email.toLowerCase()))
+    return reply.code(403).send({ error: 'Bu e-posta Dev Platform için yetkilendirilmemiş.' });
+  const u = upsertUser(g.email.toLowerCase(), g.name);
   return { token: signToken(u.id, 'session', SESSION), user: u };
 });
 app.post('/auth/dev', async (req, reply) => {
   if (!config.allowDevLogin) return reply.code(403).send({ error: 'Geliştirici girişi kapalı (ALLOW_DEV_LOGIN=1)' });
   const b = req.body as { email?: string; name?: string };
   if (!b?.email) return reply.code(400).send({ error: 'email gerekli' });
-  const u = upsertUser(b.email, b.name ?? b.email);
+  if (config.allowedEmails.length && !config.allowedEmails.includes(b.email.toLowerCase()))
+    return reply.code(403).send({ error: 'Bu e-posta Dev Platform için yetkilendirilmemiş.' });
+  const u = upsertUser(b.email.toLowerCase(), b.name ?? b.email);
   return { token: signToken(u.id, 'session', SESSION), user: u };
 });
 
