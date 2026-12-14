@@ -44,7 +44,7 @@ async function applyResult(t: Task) {
   t.readOnly = !acc.canWrite;
   if (t.autoCommit && acc.canWrite) {
     const res = await commitFiles(o, r, branch, `Dev-Platform: ${t.prompt.slice(0, 60).replace(/\n/g, ' ')}`,
-      t.changes.map(c => ({ path: c.path, content: c.action === 'delete' ? null : c.content }), t.userId);
+      t.changes.map(c => ({ path: c.path, content: c.action === 'delete' ? null : c.content })), t.userId);
     t.commit = res.url;
   } else {
     t.viewLinks = t.changes.map(c => fileUrl(o, r, branch, c.path));
