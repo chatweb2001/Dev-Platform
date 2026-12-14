@@ -22,7 +22,7 @@ export const config = {
   webDir: e.WEB_DIR ?? '../web',
   sessionSecret: secret(),
   googleClientId: e.GOOGLE_CLIENT_ID ?? '',
-  allowDevLogin: e.ALLOW_DEV_LOGIN === '1',
+  allowDevLogin: e.ALLOW_DEV_LOGIN === '1' && e.NODE_ENV !== 'production',
   concurrency: Number(e.TASK_CONCURRENCY ?? 2),
   bridgeTimeoutMs: Number(e.BRIDGE_TIMEOUT_MS ?? 1800000),
   bridgeLeaseMs: Number(e.BRIDGE_LEASE_MS ?? 60000),
