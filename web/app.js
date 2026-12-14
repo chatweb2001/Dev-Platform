@@ -1,0 +1,102 @@
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+let token = localStorage.getItem('dp_token') || '', chatId = null, timer = null;
+
+async function api(path, opt = {}) {
+  const r = await fetch(path, { ...opt, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) } });
+  const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; }
+  if (r.status === 401) { logout(); throw new Error('Giriş gerekli'); }
+  if (!r.ok) throw new Error(j.error || t);
+  return j;
+}
+function logout() { token = ''; localStorage.removeItem('dp_token'); location.reload(); }
+function setToken(t) { token = t; localStorage.setItem('dp_token', t); start(); }
+
+async function init() {
+  const cfg = await api('/config');
+  if (token) return start();
+  $('#login').classList.remove('hide');
+  if (cfg.devLogin) $('#devForm').classList.remove('hide');
+  if (cfg.googleClientId) {
+    const wait = setInterval(() => {
+      if (!window.google) return; clearInterval(wait);
+      google.accounts.id.initialize({ client_id: cfg.googleClientId, callback: async r => {
+        try { setToken((await api('/auth/google', { method: 'POST', body: JSON.stringify({ idToken: r.credential }) })).token); }
+        catch (e) { $('#loginErr').textContent = e.message; }
+      } });
+      google.accounts.id.renderButton($('#gbtn'), { theme: 'outline', size: 'large', text: 'continue_with' });
+    }, 200);
+  } else if (!cfg.devLogin) $('#loginErr').textContent = 'Sunucuda GOOGLE_CLIENT_ID veya ALLOW_DEV_LOGIN ayarlanmamış.';
+}
+$('#devForm').onsubmit = async e => {
+  e.preventDefault();
+  try { setToken((await api('/auth/dev', { method: 'POST', body: JSON.stringify({ email: $('#devEmail').value }) })).token); }
+  catch (er) { $('#loginErr').textContent = er.message; }
+};
+
+async function start() {
+  $('#login').classList.add('hide'); $('#app').classList.remove('hide');
+  $('#outBtn').classList.remove('hide'); $('#extBtn').classList.remove('hide');
+  $('#who').textContent = (await api('/me')).email;
+  const provs = await api('/providers');
+  $('#provs').innerHTML = provs.map(p =>
+    `<label title="${esc(p.label)}"><input type="checkbox" name="prov" value="${esc(p.id)}" ${p.available && p.kind === 'api' ? '' : ''}> ${esc(p.id)}${p.available ? '' : ' (anahtar yok)'}</label>`).join('');
+  await loadChats();
+}
+$('#outBtn').onclick = logout;
+$('#extBtn').onclick = async () => {
+  const t = (await api('/auth/extension-token', { method: 'POST' })).token;
+  prompt('Chrome eklentisine yapıştır (1 yıl geçerli, sadece köprü için):', t);
+};
+
+async function loadChats() {
+  const list = await api('/chats');
+  $('#chats').innerHTML = list.map(c => `<div class="chat ${c.id === chatId ? 'on' : ''}" data-id="${c.id}"><span>${esc(c.title)}</span><a href="#" data-del="${c.id}" title="Sil">×</a></div>`).join('');
+  document.querySelectorAll('.chat').forEach(el => el.onclick = e => {
+    if (e.target.dataset.del) { e.preventDefault(); if (confirm('Sohbet silinsin mi?')) api('/chats/' + e.target.dataset.del, { method: 'DELETE' }).then(() => { if (chatId === e.target.dataset.del) chatId = null; loadChats(); renderChat(); }); return; }
+    chatId = el.dataset.id; loadChats(); renderChat();
+  });
+}
+$('#newChat').onclick = async () => {
+  const c = await api('/chats', { method: 'POST', body: JSON.stringify({ title: 'Sohbet ' + new Date().toLocaleString('tr-TR'), repo: $('#repo').value || undefined }) });
+  chatId = c.id; await loadChats(); renderChat();
+};
+
+async function renderChat() {
+  clearTimeout(timer);
+  if (!chatId) { $('#msgs').innerHTML = '<p class="task">Sol taraftan bir sohbet seç veya yeni oluştur.</p>'; return; }
+  const [chat, tasks] = await Promise.all([api('/chats/' + chatId), api(`/chats/${chatId}/tasks`)]);
+  if (chat.repo && !$('#repo').value) $('#repo').value = chat.repo;
+  const msgs = chat.messages.map(m => `<div class="m ${m.role}">${esc(m.content)}</div>`).join('');
+  const running = tasks.filter(t => t.status === 'queued' || t.status === 'running');
+  const info = tasks.slice(-5).map(t => {
+    let s = `Görev ${t.mode} · ${t.status}` + (t.subtasks.length ? ' · ' + t.subtasks.map(x => `${x.provider}:${x.status}`).join(', ') : '');
+    if (t.error) s += ' · hata: ' + t.error;
+    if (t.commit) s += ` · <a href="${esc(t.commit)}" target="_blank">commit</a>`;
+    if (t.readOnly && t.viewLinks?.length) s += ' · yazma yetkisi yok, dosyalar: ' + t.viewLinks.map(l => `<a href="${esc(l)}" target="_blank">${esc(l.split('/').pop())}</a>`).join(', ');
+    return `<div class="task">${s}</div>`;
+  }).join('');
+  const box = $('#msgs'), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  box.innerHTML = msgs + info; if (atEnd) box.scrollTop = box.scrollHeight;
+  if (running.length) timer = setTimeout(renderChat, 2000);
+}
+
+$('#send').onsubmit = async e => {
+  e.preventDefault(); $('#err').textContent = '';
+  try {
+    if (!chatId) await $('#newChat').onclick();
+    const mode = $('#mode').value, text = $('#prompt').value.trim();
+    const body = { mode, repo: $('#repo').value || undefined, topic: $('#topic').value || undefined,
+      files: $('#files').value ? $('#files').value.split(',').map(s => s.trim()).filter(Boolean) : undefined,
+      edit: $('#edit').checked, autoCommit: $('#auto').checked, manager: $('#mgr').value || undefined };
+    if (mode === 'split') {
+      body.subtasks = text.split('\n').map(l => l.match(/^\s*([^:]+):\s*(.+)$/)).filter(Boolean).map(m => ({ provider: m[1].trim(), prompt: m[2].trim() }));
+    } else {
+      body.prompt = text;
+      body.providers = [...document.querySelectorAll('input[name=prov]:checked')].map(i => i.value);
+    }
+    await api(`/chats/${chatId}/tasks`, { method: 'POST', body: JSON.stringify(body) });
+    $('#prompt').value = ''; renderChat();
+  } catch (er) { $('#err').textContent = er.message; }
+};
+init().catch(e => { $('#loginErr').textContent = e.message; });
