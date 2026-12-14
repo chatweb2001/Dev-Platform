@@ -1,53 +1,84 @@
-// GitHub bağlantısı: proje dosyalarını çek, değişiklikleri tek commit olarak aktar.
-// Yazma yetkisi yoksa (canWrite=false) sadece görüntüleme bağlantıları döner.
+// GitHub işlemleri kullanıcı OAuth token'ı ile yapılır. Bağlanmayan kullanıcı public depoları salt okunur görebilir.
 import { config } from './config.js';
+import { readGithubToken } from './credentials.js';
 
 const API = 'https://api.github.com';
-async function gh(path: string, init: RequestInit = {}): Promise<any> {
+const repoAllowed = (owner: string, repo: string) =>
+  !config.githubAllowedRepos.length || config.githubAllowedRepos.includes(`${owner}/${repo}`.toLowerCase());
+function validPath(p: string) {
+  const parts = p.split('/');
+  return !!p && p.length <= 500 && !p.startsWith('/') && !p.includes('\\\\') && !p.includes('..') &&
+    !p.includes(':') && parts.every(x => x && x !== '.' && x !== '..') &&
+    parts[0] !== '.git' && parts[0] !== '.devplatform' &&
+    !/^\.env($|\.(?!example$))/i.test(parts.at(-1) ?? '');
+}
+function validBranch(branch: string) {
+  return !!branch && branch.length <= 200 && !branch.startsWith('/') && !branch.endsWith('/') &&
+    !branch.includes('..') && !branch.includes('\\\\') && /^[A-Za-z0-9._/-]+$/.test(branch);
+}
+async function gh(userId: string | undefined, path: string, init: RequestInit = {}): Promise<any> {
+  const token = userId ? readGithubToken(userId) : null;
   const r = await fetch(API + path, {
     ...init,
     headers: {
       accept: 'application/vnd.github+json',
       'x-github-api-version': '2022-11-28',
       'content-type': 'application/json',
-      ...(config.githubToken ? { authorization: `Bearer ${config.githubToken}` } : {}),
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
     },
   });
   if (!r.ok) throw new Error(`GitHub ${r.status}: ${(await r.text()).slice(0, 300)}`);
   return r.status === 204 ? null : r.json();
 }
-
-export async function getAccess(owner: string, repo: string) {
-  const r = await gh(`/repos/${owner}/${repo}`);
-  return { defaultBranch: r.default_branch as string, canWrite: !!r.permissions?.push, isPrivate: !!r.private, viewUrl: r.html_url as string };
+function assertRepo(owner: string, repo: string) {
+  if (!/^[\\w.-]+$/.test(owner) || !/^[\\w.-]+$/.test(repo)) throw new Error('Geçersiz GitHub deposu');
+  if (!repoAllowed(owner, repo)) throw new Error(`Bu depo sunucu izin listesinde değil: ${owner}/${repo}`);
+}
+export async function githubProfile(userId: string) {
+  const token = readGithubToken(userId);
+  if (!token) return null;
+  return gh(userId, '/user');
+}
+export async function getAccess(owner: string, repo: string, userId?: string) {
+  assertRepo(owner, repo);
+  const r = await gh(userId, `/repos/${owner}/${repo}`);
+  return { defaultBranch: r.default_branch as string, canWrite: !!r.permissions?.push, isPrivate: !!r.private, viewUrl: r.html_url as string, hasUserConnection: !!(userId && readGithubToken(userId)) };
 }
 export const fileUrl = (owner: string, repo: string, branch: string, path: string) =>
-  `https://github.com/${owner}/${repo}/blob/${branch}/${path}`;
-
-export async function getTree(owner: string, repo: string, ref: string) {
-  const t = await gh(`/repos/${owner}/${repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`);
+  `https://github.com/${owner}/${repo}/blob/${encodeURIComponent(branch)}/${path.split('/').map(encodeURIComponent).join('/')}`;
+export async function getTree(owner: string, repo: string, ref: string, userId?: string) {
+  assertRepo(owner, repo);
+  if (!validBranch(ref)) throw new Error('Geçersiz Git dalı');
+  const t = await gh(userId, `/repos/${owner}/${repo}/git/trees/${ref.split('/').map(encodeURIComponent).join('/')}?recursive=1`);
   return (t.tree as any[]).filter(e => e.type === 'blob').map(e => ({ path: e.path as string, size: e.size as number, sha: e.sha as string }));
 }
-export async function getFile(owner: string, repo: string, path: string, ref: string) {
-  const f = await gh(`/repos/${owner}/${repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(ref)}`);
-  return { path, sha: f.sha as string, content: Buffer.from(f.content, 'base64').toString('utf8') };
+export async function getFile(owner: string, repo: string, filePath: string, ref: string, userId?: string) {
+  assertRepo(owner, repo);
+  if (!validPath(filePath) || !validBranch(ref)) throw new Error('Geçersiz dosya yolu veya Git dalı');
+  const f = await gh(userId, `/repos/${owner}/${repo}/contents/${filePath.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(ref)}`);
+  if (f.type !== 'file' || f.size > 500000) throw new Error('Dosya türü veya boyutu desteklenmiyor');
+  return { path: filePath, sha: f.sha as string, content: Buffer.from(f.content, 'base64').toString('utf8') };
 }
-
-// content === null -> dosyayı sil
 export async function commitFiles(owner: string, repo: string, branch: string, message: string,
-  files: { path: string; content: string | null }[]) {
+  files: { path: string; content: string | null }[], userId: string) {
+  assertRepo(owner, repo);
+  if (!readGithubToken(userId)) throw new Error('GitHub hesabını bağlamadan yazma yapılamaz');
+  if (!validBranch(branch)) throw new Error('Geçersiz Git dalı');
+  if (!files.length || files.length > 30) throw new Error('Bir commit 1-30 dosya içerebilir');
+  for (const f of files) if (!validPath(f.path) || (f.content !== null && f.content.length > 1000000)) throw new Error('Güvensiz dosya yolu veya 1 MB üzerinde içerik');
   const base = `/repos/${owner}/${repo}`;
-  const ref = await gh(`${base}/git/ref/heads/${branch}`);
+  const refPath = branch.split('/').map(encodeURIComponent).join('/');
+  const ref = await gh(userId, `${base}/git/ref/heads/${refPath}`);
   const parentSha = ref.object.sha as string;
-  const parent = await gh(`${base}/git/commits/${parentSha}`);
+  const parent = await gh(userId, `${base}/git/commits/${parentSha}`);
   const tree: any[] = [];
   for (const f of files) {
     if (f.content === null) { tree.push({ path: f.path, mode: '100644', type: 'blob', sha: null }); continue; }
-    const blob = await gh(`${base}/git/blobs`, { method: 'POST', body: JSON.stringify({ content: f.content, encoding: 'utf-8' }) });
+    const blob = await gh(userId, `${base}/git/blobs`, { method: 'POST', body: JSON.stringify({ content: f.content, encoding: 'utf-8' }) });
     tree.push({ path: f.path, mode: '100644', type: 'blob', sha: blob.sha });
   }
-  const newTree = await gh(`${base}/git/trees`, { method: 'POST', body: JSON.stringify({ base_tree: parent.tree.sha, tree }) });
-  const commit = await gh(`${base}/git/commits`, { method: 'POST', body: JSON.stringify({ message, tree: newTree.sha, parents: [parentSha] }) });
-  await gh(`${base}/git/refs/heads/${branch}`, { method: 'PATCH', body: JSON.stringify({ sha: commit.sha }) });
+  const newTree = await gh(userId, `${base}/git/trees`, { method: 'POST', body: JSON.stringify({ base_tree: parent.tree.sha, tree }) });
+  const commit = await gh(userId, `${base}/git/commits`, { method: 'POST', body: JSON.stringify({ message: message.slice(0, 200), tree: newTree.sha, parents: [parentSha] }) });
+  await gh(userId, `${base}/git/refs/heads/${refPath}`, { method: 'PATCH', body: JSON.stringify({ sha: commit.sha }) });
   return { commit: commit.sha as string, url: `https://github.com/${owner}/${repo}/commit/${commit.sha}` };
 }
