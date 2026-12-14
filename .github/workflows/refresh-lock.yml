@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "server/package.json"
+      - ".github/workflows/refresh-lock.yml"
 
 permissions:
   contents: write
@@ -26,6 +27,7 @@ jobs:
         working-directory: server
         run: |
           npm ci
+          npm audit --omit=dev --audit-level=high
           npm run build
       - name: Check web and connectors
         run: |
