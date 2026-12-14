@@ -7,9 +7,9 @@ export const FILE_PROTOCOL =
   'Dosya silmek için: <delete path="yol/dosya.ext"/>';
 
 const okPath = (p: string) => {
-  if (!p || p.startsWith('/') || p.includes('\\\\') || p.includes('..') || p.includes(':')) return false;
+  if (!p || p.length > 500 || p.startsWith('/') || p.includes(String.fromCharCode(92)) || p.includes(':')) return false;
   const parts = p.split('/');
-  if (parts.some(x => !x || x === '.' || x === '..')) return false;
+  if (parts.some(x => !x || x === '.' || x === '..' || x === '.git')) return false;
   if (parts[0] === '.git' || parts[0] === '.devplatform') return false;
   const base = parts[parts.length - 1].toLowerCase();
   if (base === '.env' || (base.startsWith('.env.') && base !== '.env.example')) return false;
