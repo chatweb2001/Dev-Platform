@@ -1,0 +1,57 @@
+// Kalıcı depo (JSON dosyası). Sohbetler/görevler SUNUCUDA saklanır; kapatmak silmez, sadece DELETE siler.
+// Üretimde PostgreSQL ile değiştir (fonksiyon arayüzü aynı kalır).
+import fs from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { config } from './config.js';
+import type { Chat, ChatMsg, Message, Task, User } from './types.js';
+
+interface DB { chats: Record<string, Chat>; tasks: Record<string, Task>; users: Record<string, User> }
+const file = path.join(config.dataDir, 'db.json');
+let db: DB = { chats: {}, tasks: {}, users: {} };
+if (fs.existsSync(file)) db = { ...db, ...JSON.parse(fs.readFileSync(file, 'utf8')) };
+
+let timer: NodeJS.Timeout | null = null;
+function save() {
+  if (timer) return;
+  timer = setTimeout(() => {
+    timer = null;
+    fs.mkdirSync(config.dataDir, { recursive: true });
+    fs.writeFileSync(file + '.tmp', JSON.stringify(db));
+    fs.renameSync(file + '.tmp', file);
+  }, 200);
+}
+const now = () => new Date().toISOString();
+
+export function upsertUser(email: string, name: string): User {
+  let u = Object.values(db.users).find(x => x.email === email);
+  if (!u) { u = { id: randomUUID(), email, name, createdAt: now() }; db.users[u.id] = u; save(); }
+  return u;
+}
+export const getUser = (id: string) => db.users[id];
+
+export function createChat(userId: string, title?: string, repo?: string): Chat {
+  const c: Chat = { id: randomUUID(), userId, title: title ?? 'Yeni sohbet', repo, messages: [], createdAt: now(), updatedAt: now() };
+  db.chats[c.id] = c; save(); return c;
+}
+export const getChat = (id: string) => db.chats[id];
+export const listChats = (userId: string) =>
+  Object.values(db.chats).filter(c => c.userId === userId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+export function deleteChat(id: string) {
+  delete db.chats[id];
+  for (const t of Object.values(db.tasks)) if (t.chatId === id) delete db.tasks[t.id];
+  save();
+}
+export function addMessage(c: Chat, m: ChatMsg & { provider?: string }): Message {
+  const msg: Message = { id: randomUUID(), createdAt: now(), ...m };
+  c.messages.push(msg); c.updatedAt = now(); save(); return msg;
+}
+
+export function createTask(t: Omit<Task, 'id' | 'createdAt' | 'updatedAt' | 'status'>): Task {
+  const task: Task = { ...t, id: randomUUID(), status: 'queued', createdAt: now(), updatedAt: now() };
+  db.tasks[task.id] = task; save(); return task;
+}
+export const getTask = (id: string) => db.tasks[id];
+export const allTasks = () => Object.values(db.tasks);
+export const tasksOfChat = (chatId: string) => allTasks().filter(t => t.chatId === chatId).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+export function saveTask(t: Task) { t.updatedAt = now(); save(); }
