@@ -31,7 +31,7 @@ async function gh(userId: string | undefined, path: string, init: RequestInit = 
   return r.status === 204 ? null : r.json();
 }
 function assertRepo(owner: string, repo: string) {
-  if (!/^[A-Za-z0-9_.-]+$/.test(owner) || !/^[\\w.-]+$/.test(repo)) throw new Error('Geçersiz GitHub deposu');
+  if (!/^[A-Za-z0-9_.-]+$/.test(owner) || !/^[A-Za-z0-9_.-]+$/.test(repo)) throw new Error('Geçersiz GitHub deposu');
   if (!repoAllowed(owner, repo)) throw new Error(`Bu depo sunucu izin listesinde değil: ${owner}/${repo}`);
 }
 export async function githubProfile(userId: string) {
