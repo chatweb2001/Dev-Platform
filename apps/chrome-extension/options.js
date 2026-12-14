@@ -1,0 +1,1 @@
+const u=document.getElementById("url"),t=document.getElementById("token"),m=document.getElementById("msg");chrome.storage.local.get(["apiUrl","token"],v=>{u.value=v.apiUrl||u.value;t.value=v.token||""});document.getElementById("save").onclick=async()=>{await chrome.storage.local.set({apiUrl:u.value.trim(),token:t.value});m.textContent="Kaydedildi"};
