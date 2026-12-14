@@ -130,7 +130,11 @@ $('#send').onsubmit = async e => {
       files: $('#files').value ? $('#files').value.split(',').map(s => s.trim()).filter(Boolean) : undefined,
       edit: $('#edit').checked, autoCommit: $('#auto').checked, manager: $('#mgr').value || undefined };
     if (mode === 'split') {
-      body.subtasks = text.split('\n').map(l => l.match(/^\s*([^:]+):\s*(.+)$/)).filter(Boolean).map(m => ({ provider: m[1].trim(), prompt: m[2].trim() }));
+      const knownProviders = [...document.querySelectorAll('input[name=prov]')].map(i => i.value).sort((a, b) => b.length - a.length);
+      body.subtasks = text.split(/\r?\n/).map(line => {
+        const provider = knownProviders.find(id => line.trimStart().startsWith(id + ':'));
+        return provider ? { provider, prompt: line.trimStart().slice(provider.length + 1).trim() } : null;
+      }).filter(x => x && x.prompt);
     } else {
       body.prompt = text;
       body.providers = [...document.querySelectorAll('input[name=prov]:checked')].map(i => i.value);
