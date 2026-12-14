@@ -1,1 +1,20 @@
-{"name":"dev-platform","private":true,"version":"0.1.0","packageManager":"pnpm@9.15.0","scripts":{"dev:server":"pnpm --filter @dev-platform/server dev","dev:worker":"pnpm --filter @dev-platform/worker dev","dev:desktop":"pnpm --filter @dev-platform/desktop dev","db:migrate":"pnpm --filter @dev-platform/server db:migrate","build":"pnpm -r build","typecheck":"pnpm -r typecheck"},"devDependencies":{"typescript":"^5.7.3"}}
+{
+  "name": "dev-platform",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@9.15.0",
+  "scripts": {
+    "install:server": "npm --prefix server ci",
+    "dev:server": "npm --prefix server run dev",
+    "build:server": "npm --prefix server run build",
+    "start:server": "npm --prefix server start",
+    "check:server": "npm --prefix server run check",
+    "dev:desktop": "pnpm --filter @dev-platform/desktop dev",
+    "build:desktop": "pnpm --filter @dev-platform/desktop build",
+    "build": "npm --prefix server run build && pnpm --filter @dev-platform/desktop build",
+    "typecheck": "npm --prefix server run check && pnpm --filter @dev-platform/desktop typecheck"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}
