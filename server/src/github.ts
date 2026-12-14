@@ -53,7 +53,7 @@ export async function getTree(owner: string, repo: string, ref: string, userId?:
   assertRepo(owner, repo);
   if (!validBranch(ref)) throw new Error('Geçersiz Git dalı');
   const t = await gh(userId, `/repos/${owner}/${repo}/git/trees/${ref.split('/').map(encodeURIComponent).join('/')}?recursive=1`);
-  return (t.tree as any[]).filter(e => e.type === 'blob' && validPath(String(e.path ?? ''))).map(e => ({ path: e.path as string, size: e.size as number, sha: e.sha as string }));
+  return (t.tree as any[]).filter(e => e.type === 'blob' && validPath(String(e.path ?? ''))).slice(0, 5000).map(e => ({ path: e.path as string, size: e.size as number, sha: e.sha as string }));
 }
 export async function getFile(owner: string, repo: string, filePath: string, ref: string, userId?: string) {
   assertRepo(owner, repo);
