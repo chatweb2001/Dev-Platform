@@ -57,6 +57,8 @@ app.addHook('preHandler', async (req, reply) => {
   const v = verifyToken((req.headers.authorization ?? '').replace(/^Bearer /, ''));
   if (!v || !getUser(v.uid)) return reply.code(401).send({ error: 'Giriş gerekli' });
   if (v.kind === 'extension' && !url.startsWith('/bridge/')) return reply.code(403).send({ error: "Eklenti token'ı sadece /bridge için geçerli" });
+  if (v.kind === 'integration' && (url.startsWith('/auth/') || url.startsWith('/bridge/')))
+    return reply.code(403).send({ error: 'Entegrasyon anahtarı bu kimlik doğrulama veya Chrome köprü rotasına erişemez.' });
   (req as any).uid = v.uid;
   const p = req.params as any;
   if (p?.owner && (!safe.test(p.owner) || !safe.test(p.repo))) return reply.code(400).send({ error: 'Geçersiz depo adı' });
@@ -202,12 +204,16 @@ app.get('/github/:owner/:repo/tree', async (req) => {
 });
 app.get('/github/:owner/:repo/file', async (req) => {
   const { owner, repo } = req.params as any; const q = req.query as any;
+  if (typeof q.path !== 'string' || !q.path) return reply.code(400).send({ error: 'path parametresi gerekli' });
   const ref = q.ref ?? (await getAccess(owner, repo, uid(req))).defaultBranch;
   return getFile(owner, repo, q.path, ref, uid(req));
 });
 app.post('/github/:owner/:repo/commit', async (req, reply) => {
   const { owner, repo } = req.params as any;
-  const b = req.body as { branch?: string; message: string; files: { path: string; content: string | null }[] };
+  const b = req.body as { branch?: string; message?: string; files?: { path: string; content: string | null }[] };
+  if (!b || typeof b.message !== 'string' || !Array.isArray(b.files) || b.files.length < 1 || b.files.length > 30 ||
+      b.files.some(f => !f || typeof f.path !== 'string' || !(f.content === null || typeof f.content === 'string')))
+    return reply.code(400).send({ error: 'message ve 1-30 geçerli files girdisi gerekli.' });
   const acc = await getAccess(owner, repo, uid(req));
   const branch = b.branch ?? acc.defaultBranch;
   if (!acc.canWrite) {
