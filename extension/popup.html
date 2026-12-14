@@ -1,0 +1,23 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  body { font:13px system-ui,sans-serif; width:300px; padding:10px; }
+  input[type=text], input[type=password] { width:100%; box-sizing:border-box; margin:2px 0 8px; padding:5px; }
+  label { display:block; margin:2px 0; }
+  button { padding:6px 10px; }
+</style></head>
+<body>
+  <b>Dev-Platform Köprüsü</b>
+  <p style="margin:6px 0">Sunucu adresi</p>
+  <input id="server" type="text" placeholder="http://localhost:3000">
+  <p style="margin:6px 0">Eklenti anahtarı (web sitesinde "Eklenti anahtarı" düğmesi)</p>
+  <input id="token" type="password">
+  <p style="margin:6px 0">Kullanılacak siteler</p>
+  <label><input type="checkbox" class="site" value="chatgpt"> ChatGPT</label>
+  <label><input type="checkbox" class="site" value="claude"> Claude.ai</label>
+  <label><input type="checkbox" class="site" value="gemini"> Gemini</label>
+  <label><input type="checkbox" class="site" value="deepseek"> DeepSeek</label>
+  <label style="margin-top:6px"><input type="checkbox" id="googleLogin"> Giriş istenirse "Google ile devam et"e bas</label>
+  <p><button id="save">Kaydet</button> <span id="msg"></span></p>
+  <script src="popup.js"></script>
+</body></html>
