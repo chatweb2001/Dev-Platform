@@ -1,0 +1,12 @@
+.git
+.github
+**/node_modules
+**/dist
+**/dist-electron
+**/coverage
+**/data
+**/.env
+**/.env.*
+!**/.env.example
+*.log
+*.vsix
