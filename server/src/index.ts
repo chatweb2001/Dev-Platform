@@ -105,6 +105,7 @@ app.addHook('preHandler', async (req, reply) => {
 
 app.get('/me', async (req) => getUser(uid(req)));
 app.post('/auth/extension-token', async (req) => ({ token: signToken(uid(req), 'extension', 365 * 86400) }));
+app.post('/auth/integration-token', async (req) => ({ token: signToken(uid(req), 'integration', 90 * 86400) }));
 app.get('/providers', async (req) => listProviders(uid(req)));
 
 // ---- Sohbetler (cihazlar arası, kapatınca silinmez) ----
