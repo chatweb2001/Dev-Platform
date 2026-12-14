@@ -8,8 +8,8 @@ const repoAllowed = (owner: string, repo: string) =>
 function validPath(p: string) {
   const parts = p.split('/');
   const base = (parts.at(-1) ?? '').toLowerCase();
-  const forbidden = ['.env', 'id_rsa', 'id_ed25519', 'credentials.json', 'secrets.json'];
-  const secretExt = /\\.(pem|key|p12|pfx|mobileprovision)$/i.test(base);
+  const forbidden = ['.env', '.npmrc', '.pypirc', '.netrc', 'id_rsa', 'id_ed25519', 'credentials.json', 'secrets.json'];
+  const secretExt = ['.pem', '.key', '.p12', '.pfx', '.mobileprovision'].some(ext => base.endsWith(ext));
   return !!p && p.length <= 500 && !p.startsWith('/') && !p.includes(String.fromCharCode(92)) &&
     !p.includes(':') && parts.every(x => x && x !== '.' && x !== '..') &&
     !parts.some(x => ['.git', '.devplatform', '.ssh', '.aws', '.azure', 'secrets'].includes(x.toLowerCase())) &&
