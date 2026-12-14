@@ -4,6 +4,7 @@
 // Kurulum: bu klasörü Assets/DevPlatform/Editor/ altına koy (veya Package Manager > Add from disk > package.json).
 #if UNITY_EDITOR
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using UnityEditor;
@@ -16,11 +17,12 @@ namespace DevPlatform
     [Serializable] class TaskDto { public string id; public string status; public string result; public string error; public string commit; public bool readOnly; public Change[] changes; }
     [Serializable] class ChatDto { public string id; }
     [Serializable] class ChatReq { public string title; public string repo; }
-    [Serializable] class TaskReq { public string mode; public string prompt; public string[] providers; public string repo; public string manager; public bool edit; public bool autoCommit; }
+    [Serializable] class SubtaskReq { public string provider; public string prompt; }
+    [Serializable] class TaskReq { public string mode; public string prompt; public string[] providers; public SubtaskReq[] subtasks; public string repo; public string manager; public bool edit; public bool autoCommit; }
 
     public class DevPlatformWindow : EditorWindow
     {
-        static readonly string[] Modes = { "single", "team", "manager" };
+        static readonly string[] Modes = { "single", "team", "split", "manager" };
         string server = "http://localhost:3000", token = "", repo = "", providers = "gemini", manager = "", prompt = "";
         int mode; bool autoCommit; string log = ""; Vector2 scroll; string chatId, taskId; double nextPoll;
 
@@ -38,6 +40,7 @@ namespace DevPlatform
             providers = EditorGUILayout.TextField("Yapay zekâlar (virgülle)", providers);
             if (Modes[mode] == "manager") manager = EditorGUILayout.TextField("Yönetici", manager);
             autoCommit = EditorGUILayout.Toggle("GitHub'a otomatik aktar", autoCommit);
+            if (Modes[mode] == "split") EditorGUILayout.HelpBox("Her satır: sağlayıcı-kimliği: görev. Örnek: web:claude: UI tasarla", MessageType.Info);
             EditorGUILayout.LabelField("Görev");
             prompt = EditorGUILayout.TextArea(prompt, GUILayout.MinHeight(70));
             if (GUILayout.Button("Seçili script'leri bağlama ekle")) AddSelection();
@@ -68,12 +71,34 @@ namespace DevPlatform
             Call("POST", "/chats", JsonUtility.ToJson(new ChatReq { title = "Unity: " + (prompt.Length > 40 ? prompt.Substring(0, 40) : prompt), repo = string.IsNullOrEmpty(repo) ? null : repo }), body =>
             {
                 chatId = JsonUtility.FromJson<ChatDto>(body).id;
+                var providerIds = providers.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
                 var req = new TaskReq
                 {
-                    mode = Modes[mode], prompt = prompt, providers = providers.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries),
+                    mode = Modes[mode], prompt = prompt, providers = providerIds,
                     repo = string.IsNullOrEmpty(repo) ? null : repo, manager = string.IsNullOrEmpty(manager) ? null : manager,
                     edit = true, autoCommit = autoCommit && !string.IsNullOrEmpty(repo)
                 };
+                if (req.mode == "split")
+                {
+                    var assignments = new List<SubtaskReq>();
+                    var lines = prompt.Split(new[] { '\\r', '\\n' }, StringSplitOptions.RemoveEmptyEntries);
+                    foreach (var line in lines)
+                    {
+                        foreach (var provider in providerIds)
+                        {
+                            var prefix = provider.Trim() + ":";
+                            if (line.TrimStart().StartsWith(prefix, StringComparison.Ordinal))
+                            {
+                                var work = line.TrimStart().Substring(prefix.Length).Trim();
+                                if (work.Length > 0) assignments.Add(new SubtaskReq { provider = provider.Trim(), prompt = work });
+                                break;
+                            }
+                        }
+                    }
+                    req.subtasks = assignments.ToArray();
+                    req.prompt = null;
+                    if (req.subtasks.Length == 0) { log += "Ayrı görev satırı bulunamadı. Sağlayıcı: görev biçimini kullanın.\\n"; Repaint(); return; }
+                }
                 Call("POST", "/chats/" + chatId + "/tasks", JsonUtility.ToJson(req), b2 =>
                 {
                     taskId = JsonUtility.FromJson<TaskDto>(b2).id;
