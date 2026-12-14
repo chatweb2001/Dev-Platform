@@ -29,7 +29,7 @@ export const config = {
   allowDevLogin: e.ALLOW_DEV_LOGIN === '1' && e.NODE_ENV !== 'production',
   concurrency: Number(e.TASK_CONCURRENCY ?? 2),
   bridgeTimeoutMs: Number(e.BRIDGE_TIMEOUT_MS ?? 1800000),
-  bridgeLeaseMs: Number(e.BRIDGE_LEASE_MS ?? 60000),
+  bridgeLeaseMs: Number(e.BRIDGE_LEASE_MS ?? 600000),
   allowedEmails: (e.ALLOWED_EMAILS ?? '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean),
   githubAllowedRepos: (e.GITHUB_ALLOWED_REPOS ?? '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean),
   keys: {
