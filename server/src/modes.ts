@@ -47,10 +47,14 @@ function collaborationInstructions(t: Task, currentProvider: string) {
   const choices = participants(t).filter(id => id !== currentProvider);
   return [
     'DEV PLATFORM TAKIM MESAJI PROTOKOLÜ:',
-    'Gerekli gördüğünde seçili takım arkadaşına soru sorabilirsin. Soru sormak zorunlu değildir; işin dışındaki bir konu için de yalnızca gerçekten yararlıysa genel soru sorabilirsin.',
+    t.peerQuestions === false
+      ? 'Bu görevde AI-AI mesajlaşması kullanıcı tarafından kapatıldı. Takım arkadaşlarına soru gönderme; tek başına çalış.'
+      : 'Gerekli gördüğünde seçili takım arkadaşına soru sorabilirsin. Soru sormak zorunlu değildir; gerçekten ihtiyaç yoksa soru üretme.',
     'Bir AI arkadaşına mesaj göndermek için cevabına şu bloğu ekle:',
     '[[ASK_AI provider="TAM_SAGLAYICI_KIMLIGI" scope="task"]]Sorun veya mesajın[[/ASK_AI]]',
-    'scope "task" görevle ilgili, "general" görev dışı/genel bilgi içindir.',
+    t.generalQuestions === true
+      ? 'scope "task" görevle ilgili, "general" görev dışı/genel bilgi içindir. Genel soruları yalnızca işe yarar olduğunda kullan.'
+      : 'Yalnızca scope="task" kullan. Görev dışı/genel sorular kapalıdır; görevle ilgisi olmayan bir şey sorma.',
     'Sadece aşağıdaki seçili katılımcılara mesaj gönderebilirsin. Başka kimlik uydurma:',
     choices.length ? choices.map(id => `- ${id} (${providerLabel(id, t)})`).join('\n') : '- Bu görevde başka AI yok.',
     'Mesaj bloğunun dışındaki metin normal cevabındır. Bir soru göndermeden de doğrudan cevap verebilirsin.',
@@ -100,6 +104,11 @@ async function askCollaboratively(
   history: ChatMsg[],
 ): Promise<string> {
   let result = await askRaw(t, provider, prompt, history);
+  if (t.peerQuestions === false) {
+    result = cleanPeerTags(result);
+    post(t, 'message', provider, result || 'AI boş yanıt döndürdü.');
+    return result;
+  }
   const requests = extractPeerQuestions(result);
   const allowed = new Set(participants(t));
   const replies: string[] = [];
@@ -108,6 +117,7 @@ async function askCollaboratively(
   for (const question of requests) {
     if (used >= MAX_PEER_QUESTIONS_PER_TASK) break;
     if (!question.content || question.content.length > 4000 ||
+        (question.scope === 'general' && t.generalQuestions !== true) ||
         !allowed.has(question.provider) || question.provider === provider) continue;
     if (!getProvider(question.provider, t.userId)) continue;
 
