@@ -10,7 +10,8 @@
     "dev": "node --env-file=.env --import tsx --watch src/index.ts",
     "build": "tsc",
     "start": "node --env-file=.env dist/index.js",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "test": "node --import tsx --test src/auth.test.ts src/bridge.test.ts src/rate-limit.test.ts"
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",
