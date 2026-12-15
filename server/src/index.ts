@@ -166,40 +166,149 @@ app.delete('/chats/:id', async (req, reply) => {
 });
 
 // ---- Görevler ----
-app.post('/chats/:id/tasks', async (req, reply) => {
+app.post('/chats/:id/tasks', {
+  preHandler: rateLimit('create-task', 30, 10 * 60 * 1000, 'Çok fazla görev gönderildi. Birkaç dakika sonra tekrar dene.'),
+}, async (req, reply) => {
   const chat = getChat((req.params as any).id);
-  if (!chat || chat.userId !== uid(req)) return reply.code(404).send({ error: 'Sohbet yok' });
-  const b = (req.body ?? {}) as {
-    mode: Mode; prompt?: string; providers?: string[]; manager?: string;
-    subtasks?: { provider: string; prompt: string }[]; repo?: string; branch?: string; topic?: string;
-    files?: string[]; edit?: boolean; autoCommit?: boolean;
-  };
-  if (!['single', 'team', 'split', 'manager'].includes(b.mode)) return reply.code(400).send({ error: 'mode: single|team|split|manager' });
-  const repo = b.repo || chat.repo;
-  if (repo && !repoRe.test(repo)) return reply.code(400).send({ error: 'repo biçimi: sahip/depo' });
-  const providers = b.mode === 'split'
-    ? (b.subtasks ?? []).map(s => s.provider)
-    : (b.providers?.length ? b.providers : [firstApiProvider()?.id ?? ''].filter(Boolean));
-  if (!providers.length) return reply.code(400).send({ error: 'Sağlayıcı yok: .env içine bir API anahtarı ekle veya providers ver' });
+  if (!chat || chat.userId !== uid(req)) return reply.code(404).send({ error: 'Sohbet bulunamadı' });
+
+  const raw = req.body as Record<string, unknown> | null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return reply.code(400).send({ error: 'INVALID_TASK', message: 'Görev bilgileri geçersiz.' });
+  }
+
+  const modes: Mode[] = ['single', 'team', 'split', 'manager'];
+  if (typeof raw.mode !== 'string' || !modes.includes(raw.mode as Mode)) {
+    return reply.code(400).send({ error: 'INVALID_MODE', message: 'Çalışma modunu seç: Tekli, Birlikte, Farklı görevler veya Yönetici.' });
+  }
+  const mode = raw.mode as Mode;
+  const providerId = (value: unknown): value is string =>
+    typeof value === 'string' && /^[a-z][a-z0-9:_-]{0,79}$/i.test(value);
+
+  if (raw.repo !== undefined && typeof raw.repo !== 'string') {
+    return reply.code(400).send({ error: 'INVALID_REPOSITORY', message: 'GitHub deposu metin olmalı.' });
+  }
+  if (raw.topic !== undefined && typeof raw.topic !== 'string') {
+    return reply.code(400).send({ error: 'INVALID_TOPIC' });
+  }
+  if (raw.branch !== undefined && typeof raw.branch !== 'string') {
+    return reply.code(400).send({ error: 'INVALID_BRANCH' });
+  }
+
+  const promptValue = typeof raw.prompt === 'string' ? raw.prompt.trim() : '';
+  const repoValue = typeof raw.repo === 'string' && raw.repo.trim() ? raw.repo.trim() : chat.repo;
+  const topicValue = typeof raw.topic === 'string' ? raw.topic.trim() : '';
+  const branchValue = typeof raw.branch === 'string' ? raw.branch.trim() : '';
+
+  if (repoValue && (repoValue.length > 200 || !repoRe.test(repoValue))) {
+    return reply.code(400).send({ error: 'INVALID_REPOSITORY', message: 'GitHub deposu sahip/depo biçiminde olmalı.' });
+  }
+  if (topicValue.length > 300 || branchValue.length > 200) {
+    return reply.code(400).send({ error: 'TASK_FIELD_TOO_LONG', message: 'Konu veya dal adı çok uzun.' });
+  }
+  if (raw.edit !== undefined && typeof raw.edit !== 'boolean') {
+    return reply.code(400).send({ error: 'INVALID_EDIT_OPTION' });
+  }
+  if (raw.autoCommit !== undefined && typeof raw.autoCommit !== 'boolean') {
+    return reply.code(400).send({ error: 'INVALID_COMMIT_OPTION' });
+  }
+  if (raw.files !== undefined &&
+      (!Array.isArray(raw.files) || raw.files.length > 30 ||
+       raw.files.some(file => typeof file !== 'string' || !file.trim() || file.length > 500))) {
+    return reply.code(400).send({ error: 'INVALID_CONTEXT_FILES', message: 'En fazla 30 geçerli dosya yolu seçebilirsin.' });
+  }
+
+  let providers: string[];
+  let subtasks: { provider: string; prompt: string }[] = [];
+  if (mode === 'split') {
+    if (!Array.isArray(raw.subtasks) || raw.subtasks.length < 1 || raw.subtasks.length > 4 ||
+        raw.subtasks.some(item => {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) return true;
+          const sub = item as Record<string, unknown>;
+          return !providerId(sub.provider) || typeof sub.prompt !== 'string' ||
+            !sub.prompt.trim() || sub.prompt.length > 30000;
+        })) {
+      return reply.code(400).send({
+        error: 'INVALID_SUBTASKS',
+        message: 'Farklı görevler modunda 1-4 satır sağlayıcı-kimliği: görev biçiminde olmalı.',
+      });
+    }
+    subtasks = raw.subtasks as { provider: string; prompt: string }[];
+    providers = subtasks.map(item => item.provider);
+  } else {
+    if (raw.providers !== undefined &&
+        (!Array.isArray(raw.providers) || raw.providers.length > 4 || raw.providers.some(id => !providerId(id)))) {
+      return reply.code(400).send({ error: 'INVALID_PROVIDERS', message: 'En fazla dört geçerli sağlayıcı seçebilirsin.' });
+    }
+    providers = raw.providers === undefined
+      ? [firstApiProvider()?.id ?? ''].filter(Boolean)
+      : raw.providers as string[];
+    if (!promptValue || promptValue.length > 30000) {
+      return reply.code(400).send({
+        error: 'INVALID_PROMPT',
+        message: 'Görev mesajı boş olamaz ve 30.000 karakteri aşamaz.',
+      });
+    }
+  }
+
+  if (!providers.length) {
+    return reply.code(400).send({
+      error: 'NO_PROVIDER_SELECTED',
+      message: 'Henüz hazır bir yapay zekâ seçilmedi. Sağlayıcı kartlarından en az birini işaretle; web sağlayıcıları için Chrome eklentisi bağlı ve ilgili AI sitesinde oturum açık olmalı.',
+    });
+  }
+  if (mode === 'single' && providers.length !== 1) {
+    return reply.code(400).send({ error: 'SINGLE_REQUIRES_ONE_PROVIDER', message: 'Tekli modda yalnızca bir yapay zekâ seç.' });
+  }
+  if (new Set(providers).size !== providers.length) {
+    return reply.code(400).send({ error: 'DUPLICATE_PROVIDERS', message: 'Aynı sağlayıcıyı bir görevde birden fazla seçme.' });
+  }
+
+  const manager = typeof raw.manager === 'string' && raw.manager.trim() ? raw.manager.trim() : undefined;
+  if (raw.manager !== undefined && manager && !providerId(manager)) {
+    return reply.code(400).send({ error: 'INVALID_MANAGER' });
+  }
   const catalog = listProviders(uid(req));
-  const requestedProviders = [...providers, ...(b.manager ? [b.manager] : [])];
-  const unavailable = [...new Set(requestedProviders)].filter(id => !catalog.some(p => p.id === id && p.available));
-  if (unavailable.length) return reply.code(409).send({
-    error: 'Bazı sağlayıcılar hazır değil: ' + unavailable.join(', '),
-    unavailable,
-    hint: 'API sağlayıcısı için .env anahtarını ekle. web: sağlayıcıları için Chrome eklentisini kur, sunucu/token ayarlarını yap ve ilgili AI sitesinde oturum aç.'
-  });
-  if (b.mode === 'split' && !b.subtasks?.length) return reply.code(400).send({ error: 'split için subtasks gerekli' });
-  if (b.mode !== 'split' && !b.prompt) return reply.code(400).send({ error: 'prompt gerekli' });
-  const prompt = b.prompt ?? b.subtasks!.map(s => `${s.provider}: ${s.prompt}`).join('\n');
+  const requestedProviders = [...providers, ...(manager ? [manager] : [])];
+  const unavailable = [...new Set(requestedProviders)].filter(id =>
+    !catalog.some(provider => provider.id === id && provider.available)
+  );
+  if (unavailable.length) {
+    return reply.code(409).send({
+      error: 'PROVIDERS_NOT_READY',
+      message: 'Seçilen sağlayıcılardan bazıları hazır değil. Chrome eklentisinin etkin, tokenının güncel ve AI sitesinde oturumun açık olduğundan emin ol.',
+      unavailable,
+      hint: 'Eklenti ayarlarında sunucu adresini ve anahtarı kontrol et; ardından sağlayıcıları yenile.',
+    });
+  }
+
+  const prompt = mode === 'split'
+    ? subtasks.map(sub => `${sub.provider}: ${sub.prompt.trim()}`).join('\\n')
+    : promptValue;
   const task = createTask({
-    chatId: chat.id, userId: chat.userId, mode: b.mode, prompt, repo, branch: b.branch || undefined, topic: b.topic || undefined,
-    providers, manager: b.manager || undefined, historyLen: chat.messages.length,
-    files: b.files, edit: !!(b.edit || b.autoCommit), autoCommit: !!b.autoCommit,
-    subtasks: b.mode === 'split'
-      ? b.subtasks!.map((s, i) => ({ id: `s${i}`, provider: s.provider, prompt: s.prompt, status: 'queued' as const }))
+    chatId: chat.id,
+    userId: chat.userId,
+    mode,
+    prompt,
+    repo: repoValue,
+    branch: branchValue || undefined,
+    topic: topicValue || undefined,
+    providers,
+    manager,
+    historyLen: chat.messages.length,
+    files: raw.files as string[] | undefined,
+    edit: raw.edit === true || raw.autoCommit === true,
+    autoCommit: raw.autoCommit === true,
+    subtasks: mode === 'split'
+      ? subtasks.map((sub, index) => ({
+          id: `s${index}`,
+          provider: sub.provider,
+          prompt: sub.prompt.trim(),
+          status: 'queued' as const,
+        }))
       : [],
   });
+
   addMessage(chat, { role: 'user', content: prompt });
   enqueue(task.id);
   return reply.code(202).send(task);
