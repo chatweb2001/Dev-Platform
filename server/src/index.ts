@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
@@ -8,6 +9,7 @@ import { rateLimit } from './rate-limit.js';
 import { config } from './config.js';
 import { commitFiles, fileUrl, getAccess, getFile, getTree, githubProfile } from './github.js';
 import { firstApiProvider, listProviders } from './providers.js';
+import { createAiAccount, deleteAiAccount, isAiProvider, listAiAccounts } from './ai-credentials.js';
 import { enqueue, resumeUnfinished } from './queue.js';
 import { addMessage, createChat, createTask, deleteChat, flushStore, getChat, getTask, getUser, listChats, tasksOfChat, upsertUser } from './store.js';
 import type { Mode } from './types.js';
@@ -27,6 +29,7 @@ await app.register(cors, {
 const safe = /^[\w.-]+$/;
 const repoRe = /^[\w.-]+\/[\w.-]+$/;
 const uid = (req: any) => req.uid as string;
+const bridgeInstanceId = (req: any) => req.bridgeInstanceId as string;
 const SESSION = 30 * 86400;
 
 // ---- Herkese açık: web arayüzü, giriş ----
@@ -79,9 +82,14 @@ app.addHook('preHandler', async (req, reply) => {
   const v = verifyToken((req.headers.authorization ?? '').replace(/^Bearer /, ''));
   if (!v || !getUser(v.uid)) return reply.code(401).send({ error: 'Giriş gerekli' });
   if (v.kind === 'extension' && !url.startsWith('/bridge/')) return reply.code(403).send({ error: "Eklenti token'ı sadece /bridge için geçerli" });
+  if (url.startsWith('/ai-accounts') && v.kind !== 'session') {
+    return reply.code(403).send({ error: 'AI API hesaplarını yalnızca web oturumundan yönetebilirsin.' });
+  }
   if (v.kind === 'integration' && (url.startsWith('/auth/') || url.startsWith('/bridge/')))
     return reply.code(403).send({ error: 'Entegrasyon anahtarı bu kimlik doğrulama veya Chrome köprü rotasına erişemez.' });
   (req as any).uid = v.uid;
+  (req as any).bridgeInstanceId = v.instanceId ?? 'legacy';
+  (req as any).bridgeInstanceLabel = v.instanceLabel ?? 'Eski Chrome bağlantısı';
   const p = req.params as any;
   if (p?.owner && (!safe.test(p.owner) || !safe.test(p.repo))) return reply.code(400).send({ error: 'Geçersiz depo adı' });
 });
@@ -138,11 +146,53 @@ app.delete('/auth/github', async (req) => {
 app.get('/me', async (req) => getUser(uid(req)));
 app.post('/auth/extension-token', {
   preHandler: rateLimit('issue-extension-token', 10, 60 * 60 * 1000, 'Saatlik Chrome anahtarı oluşturma sınırına ulaşıldı.'),
-}, async (req) => ({ token: signToken(uid(req), 'extension', 365 * 86400) }));
+}, async (req, reply) => {
+  const body = req.body as { label?: unknown } | null;
+  const label = typeof body?.label === 'string' ? body.label.trim() : 'Chrome bağlantısı';
+  if (!label || label.length > 80) {
+    return reply.code(400).send({ error: 'INVALID_EXTENSION_LABEL', message: 'Chrome hesap adı 1-80 karakter olmalı.' });
+  }
+  const instanceId = randomUUID();
+  return {
+    token: signToken(uid(req), 'extension', 365 * 86400, { instanceId, label }),
+    instanceId,
+    label,
+  };
+});
 app.post('/auth/integration-token', {
   preHandler: rateLimit('issue-integration-token', 10, 60 * 60 * 1000, 'Saatlik entegrasyon anahtarı oluşturma sınırına ulaşıldı.'),
 }, async (req) => ({ token: signToken(uid(req), 'integration', 90 * 86400) }));
 app.get('/providers', async (req) => listProviders(uid(req)));
+
+app.get('/ai-accounts', async (req) => listAiAccounts(uid(req)));
+app.post('/ai-accounts', {
+  preHandler: rateLimit('create-ai-account', 10, 10 * 60 * 1000, 'Çok fazla AI hesabı ekleme isteği. Daha sonra tekrar dene.'),
+}, async (req, reply) => {
+  const body = req.body as { provider?: unknown; label?: unknown; apiKey?: unknown; model?: unknown } | null;
+  if (!body || !isAiProvider(body.provider) ||
+      typeof body.label !== 'string' || typeof body.apiKey !== 'string' ||
+      (body.model !== undefined && typeof body.model !== 'string')) {
+    return reply.code(400).send({
+      error: 'INVALID_AI_ACCOUNT',
+      message: 'Sağlayıcı, hesap adı ve API anahtarı gerekli. Desteklenenler: Gemini, Groq, OpenRouter, Mistral.',
+    });
+  }
+  try {
+    const account = createAiAccount(uid(req), body.provider, body.label, body.apiKey, body.model as string | undefined);
+    return reply.code(201).send(account);
+  } catch (error) {
+    return reply.code(400).send({ error: 'INVALID_AI_ACCOUNT', message: (error as Error).message });
+  }
+});
+app.delete('/ai-accounts/:id', async (req, reply) => {
+  const id = (req.params as any).id;
+  if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id)) {
+    return reply.code(400).send({ error: 'INVALID_AI_ACCOUNT_ID' });
+  }
+  return deleteAiAccount(uid(req), id)
+    ? { deleted: true }
+    : reply.code(404).send({ error: 'AI hesabı bulunamadı.' });
+});
 
 // ---- Sohbetler (cihazlar arası, kapatınca silinmez) ----
 app.post('/chats', async (req, reply) => {
@@ -241,7 +291,7 @@ app.post('/chats/:id/tasks', {
       return reply.code(400).send({ error: 'INVALID_PROVIDERS', message: 'En fazla dört geçerli sağlayıcı seçebilirsin.' });
     }
     providers = raw.providers === undefined
-      ? [firstApiProvider()?.id ?? ''].filter(Boolean)
+      ? [firstApiProvider(uid(req))?.id ?? ''].filter(Boolean)
       : raw.providers as string[];
     if (!promptValue || promptValue.length > 30000) {
       return reply.code(400).send({
@@ -261,7 +311,7 @@ app.post('/chats/:id/tasks', {
     return reply.code(400).send({ error: 'SINGLE_REQUIRES_ONE_PROVIDER', message: 'Tekli modda yalnızca bir yapay zekâ seç.' });
   }
   if (new Set(providers).size !== providers.length) {
-    return reply.code(400).send({ error: 'DUPLICATE_PROVIDERS', message: 'Aynı sağlayıcıyı bir görevde birden fazla seçme.' });
+    return reply.code(400).send({ error: 'DUPLICATE_PROVIDERS', message: 'Aynı bağlantıyı bir görevde iki kez seçme. Aynı AI sağlayıcısının farklı hesaplarını birlikte kullanabilirsin.' });
   }
 
   if (raw.manager !== undefined && typeof raw.manager !== 'string') {
@@ -328,8 +378,8 @@ app.post('/bridge/heartbeat', async (req, reply) => {
       body.sites.some(site => !isBridgeSite(site))) {
     return reply.code(400).send({ error: 'INVALID_BRIDGE_SITES', message: 'Chrome eklentisi geçerli AI site listesini göndermeli.' });
   }
-  touchBridge(uid(req), body.sites as string[]);
-  return { ok: true, sites: body.sites };
+  touchBridge(uid(req), bridgeInstanceId(req), (req as any).bridgeInstanceLabel, body.sites as string[]);
+  return { ok: true, sites: body.sites, instanceId: bridgeInstanceId(req), label: (req as any).bridgeInstanceLabel };
 });
 app.get('/bridge/pull', async (req, reply) => {
   const rawSites = String((req.query as any).sites ?? '');
@@ -337,7 +387,7 @@ app.get('/bridge/pull', async (req, reply) => {
   if (sites.length > BRIDGE_SITES.length || sites.some(site => !isBridgeSite(site))) {
     return reply.code(400).send({ error: 'INVALID_BRIDGE_SITES' });
   }
-  const job = pullBridge(uid(req), sites);
+  const job = pullBridge(uid(req), bridgeInstanceId(req), sites);
   return job ?? reply.code(204).send();
 });
 app.post('/bridge/push', async (req, reply) => {
@@ -348,7 +398,7 @@ app.post('/bridge/push', async (req, reply) => {
       (body.text === undefined && body.error === undefined)) {
     return reply.code(400).send({ error: 'INVALID_BRIDGE_RESULT' });
   }
-  return pushBridge(uid(req), body.id, typeof body.text === 'string' ? body.text : '', body.error as string | undefined)
+  return pushBridge(uid(req), bridgeInstanceId(req), body.id, typeof body.text === 'string' ? body.text : '', body.error as string | undefined)
     ? { ok: true }
     : reply.code(404).send({ error: 'İş bulunamadı, henüz alınmadı veya zaman aşımına uğradı.' });
 });

@@ -106,7 +106,7 @@
   button.p:hover, .primary-btn:hover { background:linear-gradient(120deg,#9a8bff,#7890ff); box-shadow:0 10px 26px rgba(112,105,255,.3); }
   #outBtn { color:#ffb5c0; }
   #ghBtn { border-color:rgba(99,223,186,.2); color:#9be8d0; }
-  #extBtn, #ideBtn { color:#c2bbff; }
+  #extBtn, #ideBtn, #apiBtn { color:#c2bbff; }
 
   #login {
     width:min(440px,calc(100% - 32px));
@@ -293,6 +293,8 @@
     content:"Sağlayıcılar yükleniyor…";
     color:var(--muted); font-size:12px; padding:10px 2px;
   }
+  .provider-shell { min-width:0; display:grid; gap:4px; }
+  .provider-remove { justify-self:end; padding:3px 7px; font-size:9px; color:#ffb5c0; }
   .provider-card {
     min-width:0; min-height:58px;
     display:grid; grid-template-columns:17px minmax(0,1fr); grid-template-rows:auto auto;
@@ -332,6 +334,23 @@
   .send-actions { display:flex; align-items:center; gap:12px; }
   #err { max-width:440px; color:var(--danger); font-size:11px; overflow-wrap:anywhere; }
   #send button.p { min-width:112px; padding:10px 16px; border-radius:11px; }
+
+  dialog {
+    width:min(440px,calc(100% - 28px)); padding:22px; color:var(--text);
+    border:1px solid var(--line-strong); border-radius:18px;
+    background:#151b29; box-shadow:var(--shadow);
+  }
+  dialog::backdrop { background:rgba(0,0,0,.68); backdrop-filter:blur(4px); }
+  #apiAccountForm { display:grid; gap:12px; }
+  #apiAccountForm h2 { margin:0 0 2px; font-size:19px; }
+  #apiAccountForm p { margin:0; color:var(--muted); font-size:12px; }
+  #apiAccountForm label { display:grid; gap:5px; color:#cbd3e6; font-size:12px; }
+  #apiAccountForm input, #apiAccountForm select {
+    width:100%; min-width:0; padding:9px 10px; color:var(--text);
+    border:1px solid var(--line-strong); border-radius:9px; background:#0e1320;
+  }
+  #apiAccountErr { color:var(--danger); font-size:11px; }
+  .dialog-actions { display:flex; justify-content:flex-end; gap:8px; }
 
   @media (max-width:1100px) {
     #app.workspace { grid-template-columns:218px minmax(0,1fr); }
@@ -397,6 +416,7 @@
     <nav class="top-actions" aria-label="Hesap ve bağlantılar">
       <button id="ghBtn" class="hide">GitHub hesabını bağla</button>
       <button id="providerRefresh" class="hide">AI bağlantılarını yenile</button>
+      <button id="apiBtn" class="hide">API hesabı ekle</button>
       <button id="extBtn" class="hide">Chrome eklenti anahtarı</button>
       <button id="ideBtn" class="hide">VS Code / Unity anahtarı</button>
       <button id="outBtn" class="hide">Çıkış</button>
@@ -473,10 +493,10 @@
         <div class="composer-options">
           <label class="check-label"><input type="checkbox" id="edit"> Dosya değişikliği üret</label>
           <label class="check-label"><input type="checkbox" id="auto"> GitHub'a otomatik aktar</label>
-          <input id="mgr" placeholder="Yönetici sağlayıcı kimliği" aria-label="Yönetici sağlayıcı kimliği">
+          <select id="mgr" aria-label="Yönetici AI hesabı"><option value="">Yönetici AI hesabını seç</option></select>
         </div>
 
-        <textarea id="prompt" placeholder="Nasıl yardımcı olabilirim? Görevini ayrıntılı yaz…&#10;Farklı görevler modunda her satıra sağlayıcı-kimliği: görev yaz." aria-label="Görev mesajı"></textarea>
+        <textarea id="prompt" placeholder="Nasıl yardımcı olabilirim? Görevini ayrıntılı yaz…&#10;Farklı görevler modunda her satıra kartta görünen AI hesap adı: görev yaz." aria-label="Görev mesajı"></textarea>
 
         <div class="composer-footer">
           <span class="composer-hint">Enter yerine Gönder düğmesini kullanarak görevi başlat.</span>
@@ -489,6 +509,36 @@
     </form>
   </section>
 </main>
+
+<dialog id="apiAccountDialog">
+  <form id="apiAccountForm">
+    <h2>API hesabı bağla</h2>
+    <p>Anahtar yalnızca bu Dev Platform kullanıcısına ait olarak sunucuda şifreli saklanır; arayüze geri gönderilmez.</p>
+    <label>Sağlayıcı
+      <select id="apiProvider" required>
+        <option value="gemini">Google Gemini</option>
+        <option value="groq">Groq</option>
+        <option value="openrouter">OpenRouter</option>
+        <option value="mistral">Mistral</option>
+      </select>
+    </label>
+    <label>Hesap adı
+      <input id="apiLabel" maxlength="60" placeholder="Örn. Gemini kişisel" required>
+    </label>
+    <label>API anahtarı
+      <input id="apiKey" type="password" autocomplete="off" minlength="8" maxlength="4096" placeholder="API anahtarını buraya yapıştır" required>
+    </label>
+    <label>Model (isteğe bağlı)
+      <input id="apiModel" maxlength="120" placeholder="Boş bırakırsan varsayılan model kullanılır">
+    </label>
+    <small id="apiAccountErr"></small>
+    <div class="dialog-actions">
+      <button type="button" id="apiAccountCancel">Vazgeç</button>
+      <button class="p" type="submit">Hesabı kaydet</button>
+    </div>
+  </form>
+</dialog>
+
 <script src="/app.js"></script>
 </body>
 </html>

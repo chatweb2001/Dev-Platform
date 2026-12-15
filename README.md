@@ -24,7 +24,7 @@ Dev Platform, kullanıcı mesajını seçilen AI sağlayıcısına yönlendirir;
 
 1. **Tekli:** Seçilen tek AI görevi yapar.
 2. **Birlikte:** Birden fazla AI aynı görevi ayrı ayrı yanıtlar; sunucu yanıtları birleştirir.
-3. **Farklı görevler:** Her AI'ya ayrı görev verilir. Her satır `sağlayıcı-kimliği: görev` biçimindedir. Örnek: `web:claude: UI tasarla` ve `openrouter: API tasarımı yap`. Arayüz, `web:claude` gibi iki parçalı sağlayıcı kimliklerini de tanır.
+3. **Farklı görevler:** Her AI hesabına ayrı görev verilir. Her satıra sağlayıcı kartında görünen hesap adını ve ardından `:` yaz. Örnek: `ChatGPT · kişisel: UI tasarla` ve `Gemini iş: API tasarımı yap`. Sistem aynı sağlayıcının farklı hesaplarını ayrı kimliklerle yönlendirir; tam sağlayıcı kimliği de kabul edilir.
 4. **Yönetici + çalışanlar:** Bir AI planı çıkarır, diğer seçilen AI'lara işler dağıtır ve sonuçları toparlar.
 
 Görevler sunucu tarafında yürütülür. Web sayfasını, Chrome sekmesini veya Electron penceresini kapatmak işi durdurmaz. Sunucu açık kaldığı sürece görev devam eder. Görev ve sohbet verileri sunucunun kalıcı veri klasörüne yazılır; sunucu yeniden başladığında `queued/running` görevler kuyruğa alınır.
@@ -33,8 +33,9 @@ Görevler sunucu tarafında yürütülür. Web sayfasını, Chrome sekmesini vey
 
 İki bağlantı şekli vardır:
 
-- **API sağlayıcıları:** Gemini API, Groq, OpenRouter ve Mistral. Sunucunun `server/.env` dosyasına kendi API anahtarını girersin.
-- **Web sağlayıcıları:** ChatGPT, Claude.ai, Gemini Web ve DeepSeek. Bunlar Chrome eklentisi üzerinden kullanıcının kendi tarayıcı oturumuyla çalışır.
+- **Sunucu API bağlantıları:** Gemini API, Groq, OpenRouter ve Mistral. İstersen sunucunun `server/.env` dosyasına ortak anahtar tanımlarsın.
+- **Kişisel API hesapları:** Web panelindeki **API hesabı ekle** düğmesinden kendi Gemini, Groq, OpenRouter veya Mistral anahtarını kullanıcı hesabına bağlarsın. Aynı sağlayıcıdan birden fazla hesap eklenebilir. Anahtarlar AES-GCM ile şifrelenerek `server/data/ai-credentials.json` dosyasında tutulur; API yanıtı hiçbir zaman tarayıcıya geri göndermez.
+- **Web sağlayıcıları:** ChatGPT, Claude.ai, Gemini Web ve DeepSeek. Chrome eklentisi, bağlı Chrome profilindeki oturumu kullanır. Aynı web sağlayıcısının farklı hesaplarını kullanmak için her AI hesabını ayrı bir Chrome profiline ekleyip her profil için ayrı Dev Platform Chrome bağlantı anahtarı oluştur.
 
 Ücretsiz kullanım sınırsız veya garanti değildir. Ücretsiz API modellerinde istek/gün kotası, model erişimi ve hesap uygunluğu sağlayıcı tarafından belirlenir. Örneğin OpenRouter ücretsiz model yönlendiricisi ücretsiz modelleri seçebilir ama ücretsiz kullanım oran sınırlıdır; Gemini API ücretsiz katmanı da her proje/hesap için garanti değildir. Güncel kotaları sağlayıcının kendi panelinden kontrol et.
 
@@ -44,6 +45,18 @@ Görevler sunucu tarafında yürütülür. Web sayfasını, Chrome sekmesini vey
 - Gemini API modelleri ve kullanım koşulları: https://ai.google.dev/gemini-api/docs
 
 Chrome köprüsü giriş sayfasını açabilir ve uygun olduğunda “Google ile devam et” düğmesini tetikleyebilir; hesap oluşturma, şifre girme, CAPTCHA veya ek güvenlik onayı kullanıcı tarafından tamamlanır. Eklenti giriş korumalarını aşmaz ve yeni Google/AI hesabı otomatik oluşturmaz. Web sitelerinin arayüzü değiştiğinde `extension/content.js` seçicilerinin güncellenmesi gerekebilir.
+### Aynı AI sağlayıcısından birden fazla hesap
+
+- Web panelinde **Chrome eklenti anahtarı** düğmesine her ayrı Chrome profili için bir kez bas; bağlantıya ayırt edici bir ad ver (ör. `ChatGPT kişisel`, `ChatGPT iş`).
+- Chrome'da sağ üstteki profil simgesinden yeni bir profil oluştur. O profilde ilgili AI sitesine kendi hesabınla giriş yap, Dev Platform eklentisini yükle ve o profil için üretilen anahtarı eklentiye gir.
+- Her profilin eklentisi ayrı bir imzalı bağlantı kimliği taşır. Web panelindeki **AI bağlantılarını yenile** düğmesi sonrasında aynı sağlayıcı farklı hesap adlarıyla ayrı kartlar halinde görünür ve aynı görevde birlikte seçilebilir.
+- Aynı Chrome profilinde aynı siteye iki ayrı web hesabı bağlanamaz; tarayıcı çerezleri ortaktır. Bu nedenle gerçekten farklı web hesapları için ayrı Chrome profilleri gerekir. Eski, profilsiz eklenti anahtarları geriye dönük uyumluluk amacıyla tek bir eski bağlantı olarak gösterilir.
+- AI sitesinde oturum açma, Google doğrulaması, CAPTCHA ve güvenlik adımları kullanıcı tarafından yapılır. Eklenti parola toplamaz, otomatik hesap açmaz ve giriş korumalarını aşmaz.
+
+### Kullanıcı hesabı ve GitHub hesabı
+
+Google ile giriş, Dev Platform kullanıcı hesabını oluşturur. Her kullanıcı ayrıca kendi GitHub OAuth hesabını bağlar; bir kullanıcının GitHub erişim anahtarı diğer kullanıcılarla paylaşılmaz. API anahtarları ve Chrome bağlantıları da kullanıcı kimliğine göre ayrılır. Yerel geliştirici girişi yalnızca `NODE_ENV=development` ve `ALLOW_DEV_LOGIN=1` birlikteyken kullanılmalıdır.
+
 
 ## 4. Windows'ta yerel çalıştırma
 
@@ -102,12 +115,12 @@ Sadece belirli depoların kullanılmasını istiyorsan `GITHUB_ALLOWED_REPOS=cha
 ## 6. Chrome eklentisi kurulumu
 
 1. Dev Platform web sayfasına giriş yap.
-2. **Chrome eklenti anahtarı** düğmesine basıp anahtarı kopyala.
+2. **Chrome eklenti anahtarı** düğmesine bas, bu Chrome profilindeki AI hesabına bir ad ver ve üretilen anahtarı kopyala. Her Chrome profili için ayrı anahtar oluştur.
 3. Chrome'da `chrome://extensions` adresini aç ve Developer mode'u etkinleştir.
 4. **Load unpacked** seçip depodaki `extension/` klasörünü göster.
 5. Eklenti simgesinden sunucu adresini ve anahtarı gir. Yerelde `http://localhost:3000`, uzak sunucuda HTTPS adresini kullan.
 6. Kullanacağın ChatGPT, Claude, Gemini ve DeepSeek seçeneklerini işaretle ve kaydet.
-7. İlgili AI sayfasında oturum aç. Web arayüzünde **AI bağlantılarını yenile** düğmesine bas; bağlantılı sağlayıcılar seçilebilir görünür.
+7. İlgili AI sayfasında oturum aç. Web arayüzünde **AI bağlantılarını yenile** düğmesine bas; bağlantılı hesaplar ayrı kartlar halinde görünür. Farklı ChatGPT/Claude/Gemini/DeepSeek hesapları için 6. adımı ayrı Chrome profillerinde tekrarla.
 
 Eklenti anahtarı yalnızca Chrome köprüsü uç noktalarına erişir. VS Code/Unity için ayrı entegrasyon anahtarı üret. Chrome depolamasındaki anahtarı paylaşılan bilgisayarlarda kullanma.
 

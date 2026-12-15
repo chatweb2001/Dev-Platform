@@ -5,8 +5,34 @@ import { signOAuthState, signToken, verifyOAuthState, verifyToken } from './auth
 test('signed tokens round-trip only for supported token kinds', () => {
   for (const kind of ['session', 'extension', 'integration'] as const) {
     const token = signToken('user-123', kind, 60);
-    assert.deepEqual(verifyToken(token), { uid: 'user-123', kind });
+    const verified = verifyToken(token);
+    if (kind === 'extension') {
+      assert.deepEqual(verified, {
+        uid: 'user-123', kind, instanceId: 'legacy', instanceLabel: 'Eski Chrome bağlantısı',
+      });
+    } else {
+      assert.deepEqual(verified, { uid: 'user-123', kind });
+    }
   }
+});
+
+test('Chrome extension tokens carry a signed, isolated account identity', () => {
+  const token = signToken('user-123', 'extension', 60, {
+    instanceId: '11111111-1111-4111-8111-111111111111',
+    label: 'ChatGPT personal',
+  });
+  assert.deepEqual(verifyToken(token), {
+    uid: 'user-123',
+    kind: 'extension',
+    instanceId: '11111111-1111-4111-8111-111111111111',
+    instanceLabel: 'ChatGPT personal',
+  });
+  assert.throws(() => signToken('user-123', 'session', 60, {
+    instanceId: '11111111-1111-4111-8111-111111111111', label: 'Not extension',
+  }));
+  assert.throws(() => signToken('user-123', 'extension', 60, {
+    instanceId: 'bad-id', label: 'Bad account',
+  }));
 });
 
 test('invalid, modified and malformed tokens are rejected', () => {
