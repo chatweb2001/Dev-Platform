@@ -20,6 +20,8 @@ jobs:
         working-directory: server
       - run: npm run build
         working-directory: server
+      - run: npm run test
+        working-directory: server
 
   javascript-and-minecraft:
     runs-on: ubuntu-latest
@@ -31,6 +33,7 @@ jobs:
       - run: node --check web/app.js
       - run: node --check extension/background.js
       - run: node --check extension/content.js
+      - run: node --check extension/popup.js
       - run: node --check plugins/vscode/extension.js
       - run: node --check plugins/minecraft/generate.mjs
       - run: node plugins/minecraft/test.mjs plugins/minecraft/spec.example.json /tmp/dev-platform-minecraft-test
