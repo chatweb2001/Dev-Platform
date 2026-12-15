@@ -27,7 +27,14 @@ export function signToken(uid: string, kind: Kind, ttlSec: number, extension?: {
   return `${body}.${sign(body)}`;
 }
 
-export function verifyToken(tok: string): { uid: string; kind: Kind } | null {
+export type VerifiedToken = {
+  uid: string;
+  kind: Kind;
+  instanceId?: string;
+  instanceLabel?: string;
+};
+
+export function verifyToken(tok: string): VerifiedToken | null {
   if (typeof tok !== 'string' || tok.length > 4096) return null;
   const parts = tok.split('.');
   if (parts.length !== 2) return null;
