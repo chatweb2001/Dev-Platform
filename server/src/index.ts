@@ -3,17 +3,26 @@ import path from 'node:path';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import { signOAuthState, signToken, verifyGoogle, verifyOAuthState, verifyToken } from './auth.js';
-import { pendingBridge, pullBridge, pushBridge, touchBridge } from './bridge.js';
+import { BRIDGE_SITES, closeBridge, isBridgeSite, pendingBridge, pullBridge, pushBridge, touchBridge } from './bridge.js';
+import { rateLimit } from './rate-limit.js';
 import { config } from './config.js';
 import { commitFiles, fileUrl, getAccess, getFile, getTree, githubProfile } from './github.js';
 import { firstApiProvider, listProviders } from './providers.js';
 import { enqueue, resumeUnfinished } from './queue.js';
-import { addMessage, createChat, createTask, deleteChat, getChat, getTask, getUser, listChats, tasksOfChat, upsertUser } from './store.js';
+import { addMessage, createChat, createTask, deleteChat, flushStore, getChat, getTask, getUser, listChats, tasksOfChat, upsertUser } from './store.js';
 import type { Mode } from './types.js';
 import { removeGithubToken, saveGithubToken } from './credentials.js';
 
-const app = Fastify({ logger: true, bodyLimit: 20 * 1024 * 1024 });
-await app.register(cors, { origin: true });
+const app = Fastify({ logger: true, bodyLimit: 2 * 1024 * 1024 });
+await app.register(cors, {
+  origin(origin, callback) {
+    const isConfiguredWebOrigin = !!origin && config.webOrigins.includes(origin);
+    const isChromeExtension = !!origin && /^chrome-extension:\/\/[a-p]{32}$/.test(origin);
+    callback(null, !origin || isConfiguredWebOrigin || isChromeExtension);
+  },
+  methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['authorization', 'content-type'],
+});
 
 const safe = /^[\w.-]+$/;
 const repoRe = /^[\w.-]+\/[\w.-]+$/;
@@ -31,21 +40,34 @@ app.get('/app.js', serve('app.js', 'text/javascript; charset=utf-8'));
 app.get('/health', async () => ({ ok: true, bridgePending: pendingBridge() }));
 app.get('/config', async () => ({ googleClientId: config.googleClientId, devLogin: config.allowDevLogin }));
 
-app.post('/auth/google', async (req, reply) => {
-  const g = await verifyGoogle(String((req.body as any)?.idToken ?? ''));
-  if (!g) return reply.code(401).send({ error: 'Google girişi doğrulanamadı' });
+app.post('/auth/google', {
+  preHandler: rateLimit('auth-google', 10, 10 * 60 * 1000, 'Çok fazla Google giriş denemesi. Birkaç dakika sonra tekrar dene.'),
+}, async (req, reply) => {
+  const body = req.body as { idToken?: unknown } | null;
+  if (!body || typeof body.idToken !== 'string' || body.idToken.length > 10000) {
+    return reply.code(400).send({ error: 'INVALID_GOOGLE_TOKEN', message: 'Google giriş bilgisi eksik veya geçersiz.' });
+  }
+  const g = await verifyGoogle(body.idToken);
+  if (!g) return reply.code(401).send({ error: 'GOOGLE_AUTH_FAILED', message: 'Google girişi doğrulanamadı. Tekrar giriş yap.' });
   if (config.allowedEmails.length && !config.allowedEmails.includes(g.email.toLowerCase()))
     return reply.code(403).send({ error: 'Bu e-posta Dev Platform için yetkilendirilmemiş.' });
   const u = upsertUser(g.email.toLowerCase(), g.name);
   return { token: signToken(u.id, 'session', SESSION), user: u };
 });
-app.post('/auth/dev', async (req, reply) => {
+app.post('/auth/dev', {
+  preHandler: rateLimit('auth-dev', 5, 15 * 60 * 1000, 'Çok fazla geliştirici giriş denemesi. Daha sonra tekrar dene.'),
+}, async (req, reply) => {
   if (!config.allowDevLogin) return reply.code(403).send({ error: 'Geliştirici girişi kapalı (ALLOW_DEV_LOGIN=1)' });
-  const b = req.body as { email?: string; name?: string };
-  if (!b?.email) return reply.code(400).send({ error: 'email gerekli' });
-  if (config.allowedEmails.length && !config.allowedEmails.includes(b.email.toLowerCase()))
+  const b = req.body as { email?: unknown; name?: unknown } | null;
+  if (!b || typeof b.email !== 'string') return reply.code(400).send({ error: 'INVALID_EMAIL', message: 'Geçerli bir e-posta adresi gerekli.' });
+  const email = b.email.trim().toLowerCase();
+  if (email.length > 320 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+    return reply.code(400).send({ error: 'INVALID_EMAIL', message: 'Geçerli bir e-posta adresi gerekli.' });
+  }
+  if (config.allowedEmails.length && !config.allowedEmails.includes(email))
     return reply.code(403).send({ error: 'Bu e-posta Dev Platform için yetkilendirilmemiş.' });
-  const u = upsertUser(b.email.toLowerCase(), b.name ?? b.email);
+  const name = typeof b.name === 'string' && b.name.trim() ? b.name.trim().slice(0, 120) : email;
+  const u = upsertUser(email, name);
   return { token: signToken(u.id, 'session', SESSION), user: u };
 });
 
@@ -64,7 +86,9 @@ app.addHook('preHandler', async (req, reply) => {
   if (p?.owner && (!safe.test(p.owner) || !safe.test(p.repo))) return reply.code(400).send({ error: 'Geçersiz depo adı' });
 });
 
-app.post('/auth/github/start', async (req, reply) => {
+app.post('/auth/github/start', {
+  preHandler: rateLimit('auth-github-start', 10, 15 * 60 * 1000, 'Çok fazla GitHub bağlantı denemesi. Daha sonra tekrar dene.'),
+}, async (req, reply) => {
   if (!config.githubOAuthClientId || !config.githubOAuthClientSecret)
     return reply.code(503).send({ error: 'Sunucuda GITHUB_OAUTH_CLIENT_ID ve GITHUB_OAUTH_CLIENT_SECRET ayarlanmalı.' });
   const url = new URL('https://github.com/login/oauth/authorize');
@@ -81,12 +105,16 @@ app.get('/auth/github/callback', async (req, reply) => {
   try {
     const response = await fetch('https://github.com/login/oauth/access_token', {
       method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json' },
-      body: JSON.stringify({ client_id: config.githubOAuthClientId, client_secret: config.githubOAuthClientSecret, code: q.code, redirect_uri: config.githubOAuthCallbackUrl })
+      body: JSON.stringify({ client_id: config.githubOAuthClientId, client_secret: config.githubOAuthClientSecret, code: q.code, redirect_uri: config.githubOAuthCallbackUrl }),
+      signal: AbortSignal.timeout(15000),
+      redirect: 'error',
     });
     const result = await response.json() as { access_token?: string; error?: string };
     if (!response.ok || !result.access_token) throw new Error(result.error ?? 'GitHub token alınamadı');
     const profileResponse = await fetch('https://api.github.com/user', {
-      headers: { authorization: 'Bearer ' + result.access_token, accept: 'application/vnd.github+json' }
+      headers: { authorization: 'Bearer ' + result.access_token, accept: 'application/vnd.github+json' },
+      signal: AbortSignal.timeout(15000),
+      redirect: 'error',
     });
     if (!profileResponse.ok) throw new Error('GitHub profili doğrulanamadı');
     saveGithubToken(userId, result.access_token);
@@ -108,8 +136,12 @@ app.delete('/auth/github', async (req) => {
 });
 
 app.get('/me', async (req) => getUser(uid(req)));
-app.post('/auth/extension-token', async (req) => ({ token: signToken(uid(req), 'extension', 365 * 86400) }));
-app.post('/auth/integration-token', async (req) => ({ token: signToken(uid(req), 'integration', 90 * 86400) }));
+app.post('/auth/extension-token', {
+  preHandler: rateLimit('issue-extension-token', 10, 60 * 60 * 1000, 'Saatlik Chrome anahtarı oluşturma sınırına ulaşıldı.'),
+}, async (req) => ({ token: signToken(uid(req), 'extension', 365 * 86400) }));
+app.post('/auth/integration-token', {
+  preHandler: rateLimit('issue-integration-token', 10, 60 * 60 * 1000, 'Saatlik entegrasyon anahtarı oluşturma sınırına ulaşıldı.'),
+}, async (req) => ({ token: signToken(uid(req), 'integration', 90 * 86400) }));
 app.get('/providers', async (req) => listProviders(uid(req)));
 
 // ---- Sohbetler (cihazlar arası, kapatınca silinmez) ----
@@ -208,11 +240,15 @@ app.get('/github/:owner/:repo/file', async (req, reply) => {
   const ref = q.ref ?? (await getAccess(owner, repo, uid(req))).defaultBranch;
   return getFile(owner, repo, q.path, ref, uid(req));
 });
-app.post('/github/:owner/:repo/commit', async (req, reply) => {
+app.post('/github/:owner/:repo/commit', {
+  preHandler: rateLimit('github-commit', 12, 60 * 1000, 'Çok sık GitHub commit isteği gönderildi. Bir dakika sonra tekrar dene.'),
+}, async (req, reply) => {
   const { owner, repo } = req.params as any;
   const b = req.body as { branch?: string; message?: string; files?: { path: string; content: string | null }[] };
-  if (!b || typeof b.message !== 'string' || !Array.isArray(b.files) || b.files.length < 1 || b.files.length > 30 ||
-      b.files.some(f => !f || typeof f.path !== 'string' || !(f.content === null || typeof f.content === 'string')))
+  if (!b || typeof b.message !== 'string' || !b.message.trim() || b.message.length > 200 ||
+      !Array.isArray(b.files) || b.files.length < 1 || b.files.length > 30 ||
+      b.files.some(f => !f || typeof f.path !== 'string' || f.path.length > 500 ||
+        !(f.content === null || (typeof f.content === 'string' && f.content.length <= 1000000))))
     return reply.code(400).send({ error: 'message ve 1-30 geçerli files girdisi gerekli.' });
   const acc = await getAccess(owner, repo, uid(req));
   const branch = b.branch ?? acc.defaultBranch;
