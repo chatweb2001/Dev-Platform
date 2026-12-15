@@ -271,6 +271,12 @@ app.post('/chats/:id/tasks', {
   if (raw.autoCommit !== undefined && typeof raw.autoCommit !== 'boolean') {
     return reply.code(400).send({ error: 'INVALID_COMMIT_OPTION' });
   }
+  if (raw.peerQuestions !== undefined && typeof raw.peerQuestions !== 'boolean') {
+    return reply.code(400).send({ error: 'INVALID_PEER_QUESTION_OPTION' });
+  }
+  if (raw.generalQuestions !== undefined && typeof raw.generalQuestions !== 'boolean') {
+    return reply.code(400).send({ error: 'INVALID_GENERAL_QUESTION_OPTION' });
+  }
   if (raw.files !== undefined &&
       (!Array.isArray(raw.files) || raw.files.length > 30 ||
        raw.files.some(file => typeof file !== 'string' || !file.trim() || file.length > 500))) {
@@ -374,6 +380,8 @@ app.post('/chats/:id/tasks', {
     files: raw.files as string[] | undefined,
     edit: raw.edit === true || raw.autoCommit === true,
     autoCommit: raw.autoCommit === true,
+    peerQuestions: raw.peerQuestions !== false,
+    generalQuestions: raw.generalQuestions === true,
     subtasks: mode === 'split'
       ? subtasks.map((sub, index) => ({
           id: `s${index}`,
