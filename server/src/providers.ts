@@ -1,9 +1,17 @@
 import { config } from './config.js';
-import { isBridgeConnected, submitBridge } from './bridge.js';
+import { AI_PROVIDERS, getAiAccount, listAiAccounts, type AiAccount, type AiProviderKey } from './ai-credentials.js';
+import { BRIDGE_SITES, listBridgeInstances, submitBridge, type BridgeSite } from './bridge.js';
 import type { ChatMsg, Ctx, Provider } from './types.js';
 
 const ctxLine = (c: Ctx) =>
   [c.repo && `Bu görev GitHub deposu "${c.repo}" ile ilgili.`, c.topic && `Konu: ${c.topic}.`].filter(Boolean).join(' ');
+
+const API_INFO: Record<AiProviderKey, { label: string; baseUrl: string; model: string }> = {
+  gemini: { label: 'Google Gemini API', baseUrl: 'https://generativelanguage.googleapis.com', model: process.env.GEMINI_MODEL ?? 'gemini-3.8-flash' },
+  groq: { label: 'Groq API', baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
+  openrouter: { label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: process.env.OPENROUTER_MODEL ?? 'openrouter/free' },
+  mistral: { label: 'Mistral API', baseUrl: 'https://api.mistral.ai/v1', model: 'mistral-small-latest' },
+};
 
 function openaiCompat(id: string, label: string, baseUrl: string, model: string, key: () => string): Provider {
   return {
@@ -15,6 +23,8 @@ function openaiCompat(id: string, label: string, baseUrl: string, model: string,
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${key()}` },
         body: JSON.stringify({ model, messages: msgs }),
+        signal: AbortSignal.timeout(90000),
+        redirect: 'error',
       });
       if (!r.ok) throw new Error(`${label} ${r.status}: ${(await r.text()).slice(0, 300)}`);
       const j: any = await r.json();
@@ -23,59 +33,145 @@ function openaiCompat(id: string, label: string, baseUrl: string, model: string,
   };
 }
 
-const gemini: Provider = {
-  id: 'gemini', label: 'Google Gemini API (ücretsiz kota; API anahtarı gerekli)', kind: 'api',
-  available: () => !!config.keys.gemini(),
-  async complete(messages, ctx) {
-    const sys = ctxLine(ctx);
-    const model = process.env.GEMINI_MODEL ?? 'gemini-3.8-flash';
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-goog-api-key': config.keys.gemini() },
-      body: JSON.stringify({
-        systemInstruction: sys ? { parts: [{ text: sys }] } : undefined,
-        contents: messages.filter(m => m.role !== 'system')
-          .map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
-      }),
-    });
-    if (!r.ok) throw new Error(`Gemini ${r.status}: ${(await r.text()).slice(0, 300)}`);
-    const j: any = await r.json();
-    return (j.candidates?.[0]?.content?.parts ?? []).map((p: any) => p.text ?? '').join('');
-  },
-};
-
-function bridge(site: string, label: string): Provider {
+function geminiProvider(id: string, label: string, key: () => string, model: string): Provider {
   return {
-    id: `web:${site}`, label: `${label} (Chrome eklentisi)`, kind: 'bridge',
-    available: () => true,
-    async complete(messages: ChatMsg[], ctx: Ctx) {
-      const last = [...messages].reverse().find(m => m.role === 'user')?.content ?? '';
-      const header = [ctx.repo && `[Depo: ${ctx.repo}]`, ctx.topic && `[Konu: ${ctx.topic}]`].filter(Boolean).join('\n');
-      return submitBridge(ctx.userId ?? "", site, header ? `${header}\n\n${last}` : last, ctx);
+    id, label, kind: 'api', available: () => !!key(),
+    async complete(messages, ctx) {
+      const sys = ctxLine(ctx);
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': key() },
+        body: JSON.stringify({
+          systemInstruction: sys ? { parts: [{ text: sys }] } : undefined,
+          contents: messages.filter(m => m.role !== 'system')
+            .map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+        }),
+        signal: AbortSignal.timeout(90000),
+        redirect: 'error',
+      });
+      if (!r.ok) throw new Error(`Gemini ${r.status}: ${(await r.text()).slice(0, 300)}`);
+      const j: any = await r.json();
+      return (j.candidates?.[0]?.content?.parts ?? []).map((p: any) => p.text ?? '').join('');
     },
   };
 }
 
-const all: Provider[] = [
-  gemini,
-  openaiCompat('groq', 'Groq API (ücretsiz kullanım kotası olabilir)', 'https://api.groq.com/openai/v1', 'llama-3.3-70b-versatile', config.keys.groq),
-  openaiCompat('openrouter', 'OpenRouter Free Router (kota sınırlı)', 'https://openrouter.ai/api/v1', process.env.OPENROUTER_MODEL ?? 'openrouter/free', config.keys.openrouter),
-  openaiCompat('mistral', 'Mistral API (planına göre ücret/kota)', 'https://api.mistral.ai/v1', 'mistral-small-latest', config.keys.mistral),
-  bridge('chatgpt', 'ChatGPT'),
-  bridge('claude', 'Claude.ai'),
-  bridge('gemini', 'Gemini web'),
-  bridge('deepseek', 'DeepSeek'),
+function accountProvider(account: AiAccount): Provider {
+  const info = API_INFO[account.provider];
+  const id = `api-account:${account.provider}:${account.id}`;
+  const label = `${account.label} · ${info.label}`;
+  const key = () => getAiAccount(account.userId, account.id)?.apiKey ?? '';
+  const model = account.model || info.model;
+  return account.provider === 'gemini'
+    ? geminiProvider(id, label, key, model)
+    : openaiCompat(id, label, info.baseUrl, model, key);
+}
+
+function bridge(site: BridgeSite, instanceId: string, instanceLabel: string): Provider {
+  const id = `web:${site}:${instanceId}`;
+  return {
+    id,
+    label: `${siteLabels[site]} · ${instanceLabel}`,
+    kind: 'bridge',
+    available: () => true,
+    async complete(messages: ChatMsg[], ctx: Ctx) {
+      const last = [...messages].reverse().find(m => m.role === 'user')?.content ?? '';
+      const header = [ctx.repo && `[Depo: ${ctx.repo}]`, ctx.topic && `[Konu: ${ctx.topic}]`].filter(Boolean).join('\n');
+      return submitBridge(ctx.userId ?? '', site, header ? `${header}\n\n${last}` : last, ctx, instanceId);
+    },
+  };
+}
+
+const siteLabels: Record<BridgeSite, string> = {
+  chatgpt: 'ChatGPT',
+  claude: 'Claude.ai',
+  gemini: 'Gemini Web',
+  deepseek: 'DeepSeek',
+};
+const siteUrls: Record<BridgeSite, string> = {
+  chatgpt: 'https://chatgpt.com/',
+  claude: 'https://claude.ai/new',
+  gemini: 'https://gemini.google.com/app',
+  deepseek: 'https://chat.deepseek.com/',
+};
+
+const builtInApi: Provider[] = [
+  geminiProvider('gemini', 'Google Gemini API (sunucu API anahtarı)', config.keys.gemini, API_INFO.gemini.model),
+  openaiCompat('groq', 'Groq API (sunucu API anahtarı)', API_INFO.groq.baseUrl, API_INFO.groq.model, config.keys.groq),
+  openaiCompat('openrouter', 'OpenRouter (sunucu API anahtarı)', API_INFO.openrouter.baseUrl, API_INFO.openrouter.model, config.keys.openrouter),
+  openaiCompat('mistral', 'Mistral API (sunucu API anahtarı)', API_INFO.mistral.baseUrl, API_INFO.mistral.model, config.keys.mistral),
 ];
 
-const siteUrls: Record<string, string> = {
-  'web:chatgpt': 'https://chatgpt.com/',
-  'web:claude': 'https://claude.ai/new',
-  'web:gemini': 'https://gemini.google.com/app',
-  'web:deepseek': 'https://chat.deepseek.com/',
+export const listProviders = (userId?: string) => {
+  const api = builtInApi.map(p => ({
+    id: p.id, label: p.label, kind: p.kind, connected: false,
+    available: p.available(),
+  }));
+  const savedAccounts = userId ? listAiAccounts(userId).map(account => ({
+    id: `api-account:${account.provider}:${account.id}`,
+    label: `${account.label} · ${API_INFO[account.provider].label}`,
+    kind: 'api' as const,
+    connected: true,
+    available: true,
+    accountId: account.id,
+    accountProvider: account.provider,
+  })) : [];
+
+  const instances = userId ? listBridgeInstances(userId) : [];
+  const web = BRIDGE_SITES.flatMap(site => {
+    const matching = instances.filter(instance => instance.sites.includes(site));
+    if (!matching.length) return [{
+      id: `web:${site}`,
+      label: `${siteLabels[site]} (Chrome eklentisi)`,
+      kind: 'bridge' as const,
+      connected: false,
+      available: false,
+      siteUrl: siteUrls[site],
+    }];
+    return matching.map(instance => ({
+      id: `web:${site}:${instance.instanceId}`,
+      label: `${siteLabels[site]} · ${instance.label}`,
+      kind: 'bridge' as const,
+      connected: true,
+      available: true,
+      siteUrl: siteUrls[site],
+      accountId: instance.instanceId,
+    }));
+  });
+  return [...api, ...savedAccounts, ...web];
 };
-export const listProviders = (userId?: string) => all.map(p => {
-  const connected = p.kind === 'bridge' && !!userId ? isBridgeConnected(userId, p.id.slice(4)) : false;
-  return { id: p.id, label: p.label, kind: p.kind, connected, available: p.kind === 'api' ? p.available() : connected, siteUrl: siteUrls[p.id] };
-});
-export const getProvider = (id: string) => all.find(p => p.id === id);
-export const firstApiProvider = () => all.find(p => p.kind === 'api' && p.available());
+
+export const getProvider = (id: string, userId?: string): Provider | undefined => {
+  const builtin = builtInApi.find(p => p.id === id);
+  if (builtin) return builtin;
+  if (!userId) return undefined;
+
+  const apiMatch = /^api-account:(gemini|groq|openrouter|mistral):([a-f0-9-]{36})$/i.exec(id);
+  if (apiMatch && (AI_PROVIDERS as readonly string[]).includes(apiMatch[1])) {
+    const account = getAiAccount(userId, apiMatch[2]);
+    if (account && account.provider === apiMatch[1]) return accountProvider(account);
+  }
+
+  const bridgeMatch = /^web:(chatgpt|claude|gemini|deepseek):(legacy|[a-f0-9-]{36})$/i.exec(id);
+  if (bridgeMatch) {
+    const site = bridgeMatch[1] as BridgeSite;
+    const instanceId = bridgeMatch[2];
+    const instance = listBridgeInstances(userId).find(item =>
+      item.instanceId === instanceId && item.sites.includes(site));
+    if (instance) return bridge(site, instanceId, instance.label);
+  }
+  return undefined;
+};
+
+export const firstApiProvider = (userId?: string) => {
+  const builtin = builtInApi.find(p => p.available());
+  if (builtin) return builtin;
+  if (userId) {
+    const account = listAiAccounts(userId)[0];
+    if (account) {
+      const full = getAiAccount(userId, account.id);
+      if (full) return accountProvider(full);
+    }
+  }
+  return undefined;
+};
