@@ -1,6 +1,6 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-let token = localStorage.getItem('dp_token') || '', chatId = null, timer = null, githubConnected = false;
+let token = localStorage.getItem('dp_token') || '', chatId = null, timer = null, githubConnected = false, deepLinkScrolled = false;
 
 async function api(path, opt = {}) {
   const headers = { ...(opt.headers || {}), ...(token ? { authorization: 'Bearer ' + token } : {}) };
@@ -173,12 +173,13 @@ async function loadChats() {
       return;
     }
     chatId = el.dataset.id;
+    deepLinkScrolled = false;
     loadChats().then(renderChat);
   });
 }
 $('#newChat').onclick = async () => {
   const c = await api('/chats', { method: 'POST', body: JSON.stringify({ title: 'Sohbet ' + new Date().toLocaleString('tr-TR'), repo: $('#repo').value || undefined }) });
-  chatId = c.id; await loadChats(); renderChat();
+  chatId = c.id; deepLinkScrolled = false; await loadChats(); renderChat();
 };
 
 async function renderChat() {
@@ -194,7 +195,8 @@ async function renderChat() {
 
   const nameFor = id => {
     const item = [...document.querySelectorAll('input[name=prov]')].find(input => input.value === id);
-    return item?.dataset.label || id || 'AI';
+    const option = [...$('#mgr').options].find(entry => entry.value === id);
+    return item?.dataset.label || option?.textContent || id || 'AI';
   };
   const kindLabels = {
     status: 'Durum',
@@ -261,9 +263,12 @@ async function renderChat() {
   box.innerHTML = msgs + `<div class="agent-feed">${taskCards}</div>`;
   if (atEnd) box.scrollTop = box.scrollHeight;
   const requestedTask = new URLSearchParams(location.search).get('task');
-  if (requestedTask) {
+  if (requestedTask && !deepLinkScrolled) {
     const target = document.getElementById('task-' + requestedTask);
-    if (target) target.scrollIntoView({ block: 'center' });
+    if (target) {
+      target.scrollIntoView({ block: 'center' });
+      deepLinkScrolled = true;
+    }
   }
   if (running.length) timer = setTimeout(renderChat, 1500);
 }
