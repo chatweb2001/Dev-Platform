@@ -82,6 +82,9 @@ app.addHook('preHandler', async (req, reply) => {
   const v = verifyToken((req.headers.authorization ?? '').replace(/^Bearer /, ''));
   if (!v || !getUser(v.uid)) return reply.code(401).send({ error: 'Giriş gerekli' });
   if (v.kind === 'extension' && !url.startsWith('/bridge/')) return reply.code(403).send({ error: "Eklenti token'ı sadece /bridge için geçerli" });
+  if (url.startsWith('/ai-accounts') && v.kind !== 'session') {
+    return reply.code(403).send({ error: 'AI API hesaplarını yalnızca web oturumundan yönetebilirsin.' });
+  }
   if (v.kind === 'integration' && (url.startsWith('/auth/') || url.startsWith('/bridge/')))
     return reply.code(403).send({ error: 'Entegrasyon anahtarı bu kimlik doğrulama veya Chrome köprü rotasına erişemez.' });
   (req as any).uid = v.uid;
