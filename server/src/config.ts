@@ -28,8 +28,11 @@ function secret(): string {
 
   const f = path.join(dataDir, 'secret.key');
   try {
-    return fs.readFileSync(f, 'utf8').trim();
-  } catch {
+    const existing = fs.readFileSync(f, 'utf8').trim();
+    if (existing.length < 32) throw new Error('data/secret.key en az 32 karakter olmalı; güvenli yeni bir anahtar oluştur.');
+    return existing;
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('data/secret.key')) throw error;
     const value = randomBytes(32).toString('hex');
     fs.mkdirSync(dataDir, { recursive: true });
     try {
