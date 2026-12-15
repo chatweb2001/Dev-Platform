@@ -73,9 +73,20 @@ async function refreshGithubStatus() {
 async function refreshProviders() {
   const provs = await api('/providers');
   $('#provs').innerHTML = provs.map(p => {
-    const site = p.siteUrl ? ` · <a href="${esc(p.siteUrl)}" target="_blank" rel="noopener noreferrer">AI sitesini aç / giriş yap</a>` : '';
-    const state = p.kind === 'bridge' ? (p.connected ? ' · bağlı' : ' · Chrome eklentisini bekliyor') : (p.available ? ' · API hazır' : ' · API anahtarı yok');
-    return `<label title="${esc(p.label)}"><input type="checkbox" name="prov" value="${esc(p.id)}" ${p.available ? '' : 'disabled'}> ${esc(p.label)}${state}${site}</label>`;
+    const connected = p.kind === 'bridge' ? !!p.connected : !!p.available;
+    const state = p.kind === 'bridge'
+      ? (connected ? 'Bağlı · Chrome' : 'Eklenti bekleniyor')
+      : (connected ? 'API hazır' : 'API anahtarı yok');
+    const detail = p.kind === 'bridge' ? 'Tarayıcı oturumun üzerinden' : 'Sunucu API bağlantısı';
+    const site = p.siteUrl
+      ? `<a class="provider-site" href="${esc(p.siteUrl)}" target="_blank" rel="noopener noreferrer">Siteyi aç / giriş yap ↗</a>`
+      : '';
+    return `<label class="provider-card" title="${esc(p.label)}">
+      <input type="checkbox" name="prov" value="${esc(p.id)}" ${p.available ? '' : 'disabled'}>
+      <span class="provider-copy"><strong>${esc(p.label)}</strong><small>${detail}</small></span>
+      <span class="provider-state ${connected ? '' : 'offline'}">${state}</span>
+      ${site}
+    </label>`;
   }).join('');
 }
 $('#ghBtn').onclick = async () => {
