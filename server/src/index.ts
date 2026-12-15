@@ -3,17 +3,26 @@ import path from 'node:path';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import { signOAuthState, signToken, verifyGoogle, verifyOAuthState, verifyToken } from './auth.js';
-import { pendingBridge, pullBridge, pushBridge, touchBridge } from './bridge.js';
+import { BRIDGE_SITES, closeBridge, isBridgeSite, pendingBridge, pullBridge, pushBridge, touchBridge } from './bridge.js';
+import { rateLimit } from './rate-limit.js';
 import { config } from './config.js';
 import { commitFiles, fileUrl, getAccess, getFile, getTree, githubProfile } from './github.js';
 import { firstApiProvider, listProviders } from './providers.js';
 import { enqueue, resumeUnfinished } from './queue.js';
-import { addMessage, createChat, createTask, deleteChat, getChat, getTask, getUser, listChats, tasksOfChat, upsertUser } from './store.js';
+import { addMessage, createChat, createTask, deleteChat, flushStore, getChat, getTask, getUser, listChats, tasksOfChat, upsertUser } from './store.js';
 import type { Mode } from './types.js';
 import { removeGithubToken, saveGithubToken } from './credentials.js';
 
-const app = Fastify({ logger: true, bodyLimit: 20 * 1024 * 1024 });
-await app.register(cors, { origin: true });
+const app = Fastify({ logger: true, bodyLimit: 2 * 1024 * 1024 });
+await app.register(cors, {
+  origin(origin, callback) {
+    const isConfiguredWebOrigin = !!origin && config.webOrigins.includes(origin);
+    const isChromeExtension = !!origin && /^chrome-extension:\/\/[a-p]{32}$/.test(origin);
+    callback(null, !origin || isConfiguredWebOrigin || isChromeExtension);
+  },
+  methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['authorization', 'content-type'],
+});
 
 const safe = /^[\w.-]+$/;
 const repoRe = /^[\w.-]+\/[\w.-]+$/;
@@ -31,21 +40,34 @@ app.get('/app.js', serve('app.js', 'text/javascript; charset=utf-8'));
 app.get('/health', async () => ({ ok: true, bridgePending: pendingBridge() }));
 app.get('/config', async () => ({ googleClientId: config.googleClientId, devLogin: config.allowDevLogin }));
 
-app.post('/auth/google', async (req, reply) => {
-  const g = await verifyGoogle(String((req.body as any)?.idToken ?? ''));
-  if (!g) return reply.code(401).send({ error: 'Google girişi doğrulanamadı' });
+app.post('/auth/google', {
+  preHandler: rateLimit('auth-google', 10, 10 * 60 * 1000, 'Çok fazla Google giriş denemesi. Birkaç dakika sonra tekrar dene.'),
+}, async (req, reply) => {
+  const body = req.body as { idToken?: unknown } | null;
+  if (!body || typeof body.idToken !== 'string' || body.idToken.length > 10000) {
+    return reply.code(400).send({ error: 'INVALID_GOOGLE_TOKEN', message: 'Google giriş bilgisi eksik veya geçersiz.' });
+  }
+  const g = await verifyGoogle(body.idToken);
+  if (!g) return reply.code(401).send({ error: 'GOOGLE_AUTH_FAILED', message: 'Google girişi doğrulanamadı. Tekrar giriş yap.' });
   if (config.allowedEmails.length && !config.allowedEmails.includes(g.email.toLowerCase()))
     return reply.code(403).send({ error: 'Bu e-posta Dev Platform için yetkilendirilmemiş.' });
   const u = upsertUser(g.email.toLowerCase(), g.name);
   return { token: signToken(u.id, 'session', SESSION), user: u };
 });
-app.post('/auth/dev', async (req, reply) => {
+app.post('/auth/dev', {
+  preHandler: rateLimit('auth-dev', 5, 15 * 60 * 1000, 'Çok fazla geliştirici giriş denemesi. Daha sonra tekrar dene.'),
+}, async (req, reply) => {
   if (!config.allowDevLogin) return reply.code(403).send({ error: 'Geliştirici girişi kapalı (ALLOW_DEV_LOGIN=1)' });
-  const b = req.body as { email?: string; name?: string };
-  if (!b?.email) return reply.code(400).send({ error: 'email gerekli' });
-  if (config.allowedEmails.length && !config.allowedEmails.includes(b.email.toLowerCase()))
+  const b = req.body as { email?: unknown; name?: unknown } | null;
+  if (!b || typeof b.email !== 'string') return reply.code(400).send({ error: 'INVALID_EMAIL', message: 'Geçerli bir e-posta adresi gerekli.' });
+  const email = b.email.trim().toLowerCase();
+  if (email.length > 320 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+    return reply.code(400).send({ error: 'INVALID_EMAIL', message: 'Geçerli bir e-posta adresi gerekli.' });
+  }
+  if (config.allowedEmails.length && !config.allowedEmails.includes(email))
     return reply.code(403).send({ error: 'Bu e-posta Dev Platform için yetkilendirilmemiş.' });
-  const u = upsertUser(b.email.toLowerCase(), b.name ?? b.email);
+  const name = typeof b.name === 'string' && b.name.trim() ? b.name.trim().slice(0, 120) : email;
+  const u = upsertUser(email, name);
   return { token: signToken(u.id, 'session', SESSION), user: u };
 });
 
@@ -64,7 +86,9 @@ app.addHook('preHandler', async (req, reply) => {
   if (p?.owner && (!safe.test(p.owner) || !safe.test(p.repo))) return reply.code(400).send({ error: 'Geçersiz depo adı' });
 });
 
-app.post('/auth/github/start', async (req, reply) => {
+app.post('/auth/github/start', {
+  preHandler: rateLimit('auth-github-start', 10, 15 * 60 * 1000, 'Çok fazla GitHub bağlantı denemesi. Daha sonra tekrar dene.'),
+}, async (req, reply) => {
   if (!config.githubOAuthClientId || !config.githubOAuthClientSecret)
     return reply.code(503).send({ error: 'Sunucuda GITHUB_OAUTH_CLIENT_ID ve GITHUB_OAUTH_CLIENT_SECRET ayarlanmalı.' });
   const url = new URL('https://github.com/login/oauth/authorize');
@@ -81,12 +105,16 @@ app.get('/auth/github/callback', async (req, reply) => {
   try {
     const response = await fetch('https://github.com/login/oauth/access_token', {
       method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json' },
-      body: JSON.stringify({ client_id: config.githubOAuthClientId, client_secret: config.githubOAuthClientSecret, code: q.code, redirect_uri: config.githubOAuthCallbackUrl })
+      body: JSON.stringify({ client_id: config.githubOAuthClientId, client_secret: config.githubOAuthClientSecret, code: q.code, redirect_uri: config.githubOAuthCallbackUrl }),
+      signal: AbortSignal.timeout(15000),
+      redirect: 'error',
     });
     const result = await response.json() as { access_token?: string; error?: string };
     if (!response.ok || !result.access_token) throw new Error(result.error ?? 'GitHub token alınamadı');
     const profileResponse = await fetch('https://api.github.com/user', {
-      headers: { authorization: 'Bearer ' + result.access_token, accept: 'application/vnd.github+json' }
+      headers: { authorization: 'Bearer ' + result.access_token, accept: 'application/vnd.github+json' },
+      signal: AbortSignal.timeout(15000),
+      redirect: 'error',
     });
     if (!profileResponse.ok) throw new Error('GitHub profili doğrulanamadı');
     saveGithubToken(userId, result.access_token);
@@ -108,8 +136,12 @@ app.delete('/auth/github', async (req) => {
 });
 
 app.get('/me', async (req) => getUser(uid(req)));
-app.post('/auth/extension-token', async (req) => ({ token: signToken(uid(req), 'extension', 365 * 86400) }));
-app.post('/auth/integration-token', async (req) => ({ token: signToken(uid(req), 'integration', 90 * 86400) }));
+app.post('/auth/extension-token', {
+  preHandler: rateLimit('issue-extension-token', 10, 60 * 60 * 1000, 'Saatlik Chrome anahtarı oluşturma sınırına ulaşıldı.'),
+}, async (req) => ({ token: signToken(uid(req), 'extension', 365 * 86400) }));
+app.post('/auth/integration-token', {
+  preHandler: rateLimit('issue-integration-token', 10, 60 * 60 * 1000, 'Saatlik entegrasyon anahtarı oluşturma sınırına ulaşıldı.'),
+}, async (req) => ({ token: signToken(uid(req), 'integration', 90 * 86400) }));
 app.get('/providers', async (req) => listProviders(uid(req)));
 
 // ---- Sohbetler (cihazlar arası, kapatınca silinmez) ----
@@ -134,40 +166,152 @@ app.delete('/chats/:id', async (req, reply) => {
 });
 
 // ---- Görevler ----
-app.post('/chats/:id/tasks', async (req, reply) => {
+app.post('/chats/:id/tasks', {
+  preHandler: rateLimit('create-task', 30, 10 * 60 * 1000, 'Çok fazla görev gönderildi. Birkaç dakika sonra tekrar dene.'),
+}, async (req, reply) => {
   const chat = getChat((req.params as any).id);
-  if (!chat || chat.userId !== uid(req)) return reply.code(404).send({ error: 'Sohbet yok' });
-  const b = (req.body ?? {}) as {
-    mode: Mode; prompt?: string; providers?: string[]; manager?: string;
-    subtasks?: { provider: string; prompt: string }[]; repo?: string; branch?: string; topic?: string;
-    files?: string[]; edit?: boolean; autoCommit?: boolean;
-  };
-  if (!['single', 'team', 'split', 'manager'].includes(b.mode)) return reply.code(400).send({ error: 'mode: single|team|split|manager' });
-  const repo = b.repo || chat.repo;
-  if (repo && !repoRe.test(repo)) return reply.code(400).send({ error: 'repo biçimi: sahip/depo' });
-  const providers = b.mode === 'split'
-    ? (b.subtasks ?? []).map(s => s.provider)
-    : (b.providers?.length ? b.providers : [firstApiProvider()?.id ?? ''].filter(Boolean));
-  if (!providers.length) return reply.code(400).send({ error: 'Sağlayıcı yok: .env içine bir API anahtarı ekle veya providers ver' });
+  if (!chat || chat.userId !== uid(req)) return reply.code(404).send({ error: 'Sohbet bulunamadı' });
+
+  const raw = req.body as Record<string, unknown> | null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return reply.code(400).send({ error: 'INVALID_TASK', message: 'Görev bilgileri geçersiz.' });
+  }
+
+  const modes: Mode[] = ['single', 'team', 'split', 'manager'];
+  if (typeof raw.mode !== 'string' || !modes.includes(raw.mode as Mode)) {
+    return reply.code(400).send({ error: 'INVALID_MODE', message: 'Çalışma modunu seç: Tekli, Birlikte, Farklı görevler veya Yönetici.' });
+  }
+  const mode = raw.mode as Mode;
+  const providerId = (value: unknown): value is string =>
+    typeof value === 'string' && /^[a-z][a-z0-9:_-]{0,79}$/i.test(value);
+
+  if (raw.repo !== undefined && typeof raw.repo !== 'string') {
+    return reply.code(400).send({ error: 'INVALID_REPOSITORY', message: 'GitHub deposu metin olmalı.' });
+  }
+  if (raw.topic !== undefined && typeof raw.topic !== 'string') {
+    return reply.code(400).send({ error: 'INVALID_TOPIC' });
+  }
+  if (raw.branch !== undefined && typeof raw.branch !== 'string') {
+    return reply.code(400).send({ error: 'INVALID_BRANCH' });
+  }
+
+  const promptValue = typeof raw.prompt === 'string' ? raw.prompt.trim() : '';
+  const repoValue = typeof raw.repo === 'string' && raw.repo.trim() ? raw.repo.trim() : chat.repo;
+  const topicValue = typeof raw.topic === 'string' ? raw.topic.trim() : '';
+  const branchValue = typeof raw.branch === 'string' ? raw.branch.trim() : '';
+
+  if (repoValue && (repoValue.length > 200 || !repoRe.test(repoValue))) {
+    return reply.code(400).send({ error: 'INVALID_REPOSITORY', message: 'GitHub deposu sahip/depo biçiminde olmalı.' });
+  }
+  if (topicValue.length > 300 || branchValue.length > 200) {
+    return reply.code(400).send({ error: 'TASK_FIELD_TOO_LONG', message: 'Konu veya dal adı çok uzun.' });
+  }
+  if (raw.edit !== undefined && typeof raw.edit !== 'boolean') {
+    return reply.code(400).send({ error: 'INVALID_EDIT_OPTION' });
+  }
+  if (raw.autoCommit !== undefined && typeof raw.autoCommit !== 'boolean') {
+    return reply.code(400).send({ error: 'INVALID_COMMIT_OPTION' });
+  }
+  if (raw.files !== undefined &&
+      (!Array.isArray(raw.files) || raw.files.length > 30 ||
+       raw.files.some(file => typeof file !== 'string' || !file.trim() || file.length > 500))) {
+    return reply.code(400).send({ error: 'INVALID_CONTEXT_FILES', message: 'En fazla 30 geçerli dosya yolu seçebilirsin.' });
+  }
+
+  let providers: string[];
+  let subtasks: { provider: string; prompt: string }[] = [];
+  if (mode === 'split') {
+    if (!Array.isArray(raw.subtasks) || raw.subtasks.length < 1 || raw.subtasks.length > 4 ||
+        raw.subtasks.some(item => {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) return true;
+          const sub = item as Record<string, unknown>;
+          return !providerId(sub.provider) || typeof sub.prompt !== 'string' ||
+            !sub.prompt.trim() || sub.prompt.length > 30000;
+        })) {
+      return reply.code(400).send({
+        error: 'INVALID_SUBTASKS',
+        message: 'Farklı görevler modunda 1-4 satır sağlayıcı-kimliği: görev biçiminde olmalı.',
+      });
+    }
+    subtasks = raw.subtasks as { provider: string; prompt: string }[];
+    providers = subtasks.map(item => item.provider);
+  } else {
+    if (raw.providers !== undefined &&
+        (!Array.isArray(raw.providers) || raw.providers.length > 4 || raw.providers.some(id => !providerId(id)))) {
+      return reply.code(400).send({ error: 'INVALID_PROVIDERS', message: 'En fazla dört geçerli sağlayıcı seçebilirsin.' });
+    }
+    providers = raw.providers === undefined
+      ? [firstApiProvider()?.id ?? ''].filter(Boolean)
+      : raw.providers as string[];
+    if (!promptValue || promptValue.length > 30000) {
+      return reply.code(400).send({
+        error: 'INVALID_PROMPT',
+        message: 'Görev mesajı boş olamaz ve 30.000 karakteri aşamaz.',
+      });
+    }
+  }
+
+  if (!providers.length) {
+    return reply.code(400).send({
+      error: 'NO_PROVIDER_SELECTED',
+      message: 'Henüz hazır bir yapay zekâ seçilmedi. Sağlayıcı kartlarından en az birini işaretle; web sağlayıcıları için Chrome eklentisi bağlı ve ilgili AI sitesinde oturum açık olmalı.',
+    });
+  }
+  if (mode === 'single' && providers.length !== 1) {
+    return reply.code(400).send({ error: 'SINGLE_REQUIRES_ONE_PROVIDER', message: 'Tekli modda yalnızca bir yapay zekâ seç.' });
+  }
+  if (new Set(providers).size !== providers.length) {
+    return reply.code(400).send({ error: 'DUPLICATE_PROVIDERS', message: 'Aynı sağlayıcıyı bir görevde birden fazla seçme.' });
+  }
+
+  if (raw.manager !== undefined && typeof raw.manager !== 'string') {
+    return reply.code(400).send({ error: 'INVALID_MANAGER' });
+  }
+  const manager = typeof raw.manager === 'string' && raw.manager.trim() ? raw.manager.trim() : undefined;
+  if (manager && !providerId(manager)) {
+    return reply.code(400).send({ error: 'INVALID_MANAGER' });
+  }
   const catalog = listProviders(uid(req));
-  const requestedProviders = [...providers, ...(b.manager ? [b.manager] : [])];
-  const unavailable = [...new Set(requestedProviders)].filter(id => !catalog.some(p => p.id === id && p.available));
-  if (unavailable.length) return reply.code(409).send({
-    error: 'Bazı sağlayıcılar hazır değil: ' + unavailable.join(', '),
-    unavailable,
-    hint: 'API sağlayıcısı için .env anahtarını ekle. web: sağlayıcıları için Chrome eklentisini kur, sunucu/token ayarlarını yap ve ilgili AI sitesinde oturum aç.'
-  });
-  if (b.mode === 'split' && !b.subtasks?.length) return reply.code(400).send({ error: 'split için subtasks gerekli' });
-  if (b.mode !== 'split' && !b.prompt) return reply.code(400).send({ error: 'prompt gerekli' });
-  const prompt = b.prompt ?? b.subtasks!.map(s => `${s.provider}: ${s.prompt}`).join('\n');
+  const requestedProviders = [...providers, ...(manager ? [manager] : [])];
+  const unavailable = [...new Set(requestedProviders)].filter(id =>
+    !catalog.some(provider => provider.id === id && provider.available)
+  );
+  if (unavailable.length) {
+    return reply.code(409).send({
+      error: 'PROVIDERS_NOT_READY',
+      message: 'Seçilen sağlayıcılardan bazıları hazır değil. Chrome eklentisinin etkin, tokenının güncel ve AI sitesinde oturumun açık olduğundan emin ol.',
+      unavailable,
+      hint: 'Eklenti ayarlarında sunucu adresini ve anahtarı kontrol et; ardından sağlayıcıları yenile.',
+    });
+  }
+
+  const prompt = mode === 'split'
+    ? subtasks.map(sub => `${sub.provider}: ${sub.prompt.trim()}`).join('\\n')
+    : promptValue;
   const task = createTask({
-    chatId: chat.id, userId: chat.userId, mode: b.mode, prompt, repo, branch: b.branch || undefined, topic: b.topic || undefined,
-    providers, manager: b.manager || undefined, historyLen: chat.messages.length,
-    files: b.files, edit: !!(b.edit || b.autoCommit), autoCommit: !!b.autoCommit,
-    subtasks: b.mode === 'split'
-      ? b.subtasks!.map((s, i) => ({ id: `s${i}`, provider: s.provider, prompt: s.prompt, status: 'queued' as const }))
+    chatId: chat.id,
+    userId: chat.userId,
+    mode,
+    prompt,
+    repo: repoValue,
+    branch: branchValue || undefined,
+    topic: topicValue || undefined,
+    providers,
+    manager,
+    historyLen: chat.messages.length,
+    files: raw.files as string[] | undefined,
+    edit: raw.edit === true || raw.autoCommit === true,
+    autoCommit: raw.autoCommit === true,
+    subtasks: mode === 'split'
+      ? subtasks.map((sub, index) => ({
+          id: `s${index}`,
+          provider: sub.provider,
+          prompt: sub.prompt.trim(),
+          status: 'queued' as const,
+        }))
       : [],
   });
+
   addMessage(chat, { role: 'user', content: prompt });
   enqueue(task.id);
   return reply.code(202).send(task);
@@ -178,19 +322,35 @@ app.get('/tasks/:id', async (req, reply) => {
 });
 
 // ---- Chrome eklentisi köprüsü ----
-app.post('/bridge/heartbeat', async (req) => {
-  const sites = (req.body as { sites?: string[] } | undefined)?.sites ?? [];
-  touchBridge(uid(req), sites);
-  return { ok: true };
+app.post('/bridge/heartbeat', async (req, reply) => {
+  const body = req.body as { sites?: unknown } | null;
+  if (!body || !Array.isArray(body.sites) || body.sites.length > BRIDGE_SITES.length ||
+      body.sites.some(site => !isBridgeSite(site))) {
+    return reply.code(400).send({ error: 'INVALID_BRIDGE_SITES', message: 'Chrome eklentisi geçerli AI site listesini göndermeli.' });
+  }
+  touchBridge(uid(req), body.sites as string[]);
+  return { ok: true, sites: body.sites };
 });
 app.get('/bridge/pull', async (req, reply) => {
-  const sites = String((req.query as any).sites ?? '').split(',').filter(Boolean);
+  const rawSites = String((req.query as any).sites ?? '');
+  const sites = rawSites ? rawSites.split(',').filter(Boolean) : [];
+  if (sites.length > BRIDGE_SITES.length || sites.some(site => !isBridgeSite(site))) {
+    return reply.code(400).send({ error: 'INVALID_BRIDGE_SITES' });
+  }
   const job = pullBridge(uid(req), sites);
   return job ?? reply.code(204).send();
 });
 app.post('/bridge/push', async (req, reply) => {
-  const b = req.body as { id: string; text?: string; error?: string };
-  return pushBridge(uid(req), b.id, b.text ?? '', b.error) ? { ok: true } : reply.code(404).send({ error: 'İş bulunamadı/zaman aşımı' });
+  const body = req.body as { id?: unknown; text?: unknown; error?: unknown } | null;
+  if (!body || typeof body.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(body.id) ||
+      (body.text !== undefined && (typeof body.text !== 'string' || body.text.length > 100000)) ||
+      (body.error !== undefined && (typeof body.error !== 'string' || body.error.length > 2000)) ||
+      (body.text === undefined && body.error === undefined)) {
+    return reply.code(400).send({ error: 'INVALID_BRIDGE_RESULT' });
+  }
+  return pushBridge(uid(req), body.id, typeof body.text === 'string' ? body.text : '', body.error as string | undefined)
+    ? { ok: true }
+    : reply.code(404).send({ error: 'İş bulunamadı, henüz alınmadı veya zaman aşımına uğradı.' });
 });
 
 // ---- GitHub (proje verisini çek, değişiklikleri anlık aktar) ----
@@ -208,11 +368,15 @@ app.get('/github/:owner/:repo/file', async (req, reply) => {
   const ref = q.ref ?? (await getAccess(owner, repo, uid(req))).defaultBranch;
   return getFile(owner, repo, q.path, ref, uid(req));
 });
-app.post('/github/:owner/:repo/commit', async (req, reply) => {
+app.post('/github/:owner/:repo/commit', {
+  preHandler: rateLimit('github-commit', 12, 60 * 1000, 'Çok sık GitHub commit isteği gönderildi. Bir dakika sonra tekrar dene.'),
+}, async (req, reply) => {
   const { owner, repo } = req.params as any;
   const b = req.body as { branch?: string; message?: string; files?: { path: string; content: string | null }[] };
-  if (!b || typeof b.message !== 'string' || !Array.isArray(b.files) || b.files.length < 1 || b.files.length > 30 ||
-      b.files.some(f => !f || typeof f.path !== 'string' || !(f.content === null || typeof f.content === 'string')))
+  if (!b || typeof b.message !== 'string' || !b.message.trim() || b.message.length > 200 ||
+      !Array.isArray(b.files) || b.files.length < 1 || b.files.length > 30 ||
+      b.files.some(f => !f || typeof f.path !== 'string' || f.path.length > 500 ||
+        !(f.content === null || (typeof f.content === 'string' && f.content.length <= 1000000))))
     return reply.code(400).send({ error: 'message ve 1-30 geçerli files girdisi gerekli.' });
   const acc = await getAccess(owner, repo, uid(req));
   const branch = b.branch ?? acc.defaultBranch;
@@ -226,4 +390,20 @@ app.post('/github/:owner/:repo/commit', async (req, reply) => {
 });
 
 resumeUnfinished();
-await app.listen({ port: config.port, host: '0.0.0.0' });
+await app.listen({ port: config.port, host: config.host });
+
+let shuttingDown = false;
+async function shutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  app.log.info({ signal }, 'Dev Platform gracefully shutting down');
+  closeBridge();
+  try {
+    await app.close();
+  } finally {
+    flushStore();
+    process.exit(0);
+  }
+}
+process.once('SIGINT', () => { void shutdown('SIGINT'); });
+process.once('SIGTERM', () => { void shutdown('SIGTERM'); });

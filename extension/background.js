@@ -18,19 +18,36 @@ const badge = t => chrome.action.setBadgeText({ text: t });
 
 async function api(path, opt = {}) {
   const { server, token } = await cfg();
+  if (!server || !token) throw new Error('Önce Dev Platform sunucu adresini ve Chrome anahtarını ayarla.');
   const headers = { ...(opt.headers || {}), authorization: 'Bearer ' + token };
-  // GET /bridge/pull has no request body: do not send JSON content-type
-  // without a body, because Fastify rejects an empty JSON payload with 400.
+  // GET /bridge/pull has no request body; do not send JSON content-type without a body.
   if (opt.body !== undefined) headers['content-type'] = 'application/json';
-  return fetch(server.replace(/\/$/, '') + path, { ...opt, headers });
+  const response = await fetch(server.replace(/\/$/, '') + path, {
+    ...opt,
+    headers,
+    cache: 'no-store',
+    credentials: 'omit',
+    signal: AbortSignal.timeout(15000),
+  });
+
+  if (!response.ok && response.status !== 204) {
+    if (response.status === 401 || response.status === 403) badge('!');
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.message || body.error || `Dev Platform sunucu hatası (${response.status})`);
+  }
+  return response;
 }
 
 async function heartbeat() {
   try {
     const { server, token, sites } = await cfg();
-    if (!server || !token) return;
+    if (!server || !token) { badge('!'); return; }
     await api('/bridge/heartbeat', { method: 'POST', body: JSON.stringify({ sites }) });
-  } catch (e) { console.debug('bridge heartbeat', e); }
+    badge('');
+  } catch (e) {
+    console.debug('bridge heartbeat', e);
+    badge('!');
+  }
 }
 
 async function poll() {

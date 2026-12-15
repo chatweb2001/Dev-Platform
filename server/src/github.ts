@@ -26,9 +26,13 @@ async function gh(userId: string | undefined, path: string, init: RequestInit = 
     headers: {
       accept: 'application/vnd.github+json',
       'x-github-api-version': '2022-11-28',
+      'user-agent': 'Dev-Platform',
       'content-type': 'application/json',
       ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(init.headers ?? {}),
     },
+    signal: init.signal ?? AbortSignal.timeout(30000),
+    redirect: 'error',
   });
   if (!r.ok) throw new Error(`GitHub ${r.status}: ${(await r.text()).slice(0, 300)}`);
   return r.status === 204 ? null : r.json();
@@ -53,6 +57,7 @@ export async function getTree(owner: string, repo: string, ref: string, userId?:
   assertRepo(owner, repo);
   if (!validBranch(ref)) throw new Error('Geçersiz Git dalı');
   const t = await gh(userId, `/repos/${owner}/${repo}/git/trees/${ref.split('/').map(encodeURIComponent).join('/')}?recursive=1`);
+  if (t.truncated) throw new Error('GitHub dosya ağacı çok büyük; bu depo için recursive liste eksik döndü.');
   return (t.tree as any[]).filter(e => e.type === 'blob' && validPath(String(e.path ?? ''))).slice(0, 5000).map(e => ({ path: e.path as string, size: e.size as number, sha: e.sha as string }));
 }
 export async function getFile(owner: string, repo: string, filePath: string, ref: string, userId?: string) {
@@ -68,7 +73,12 @@ export async function commitFiles(owner: string, repo: string, branch: string, m
   if (!readGithubToken(userId)) throw new Error('GitHub hesabını bağlamadan yazma yapılamaz');
   if (!validBranch(branch)) throw new Error('Geçersiz Git dalı');
   if (!files.length || files.length > 30) throw new Error('Bir commit 1-30 dosya içerebilir');
-  for (const f of files) if (!validPath(f.path) || (f.content !== null && f.content.length > 1000000)) throw new Error('Güvensiz dosya yolu veya 1 MB üzerinde içerik');
+  if (new Set(files.map(file => file.path)).size !== files.length) throw new Error('Aynı dosya yolunu bir commit içinde birden fazla kez gönderemezsin');
+  for (const f of files) {
+    if (!validPath(f.path) || (f.content !== null && Buffer.byteLength(f.content, 'utf8') > 1000000)) {
+      throw new Error('Güvensiz dosya yolu veya 1 MB üzerinde içerik');
+    }
+  }
   const base = `/repos/${owner}/${repo}`;
   const refPath = branch.split('/').map(encodeURIComponent).join('/');
   const ref = await gh(userId, `${base}/git/ref/heads/${refPath}`);
