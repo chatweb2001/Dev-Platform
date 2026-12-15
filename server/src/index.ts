@@ -9,7 +9,8 @@ import { rateLimit } from './rate-limit.js';
 import { config } from './config.js';
 import { commitFiles, fileUrl, getAccess, getFile, getTree, githubProfile } from './github.js';
 import { firstApiProvider, listProviders } from './providers.js';
-import { createAiAccount, deleteAiAccount, isAiProvider, listAiAccounts } from './ai-credentials.js';
+import { AI_PROVIDERS, createAiAccount, deleteAiAccount, isAiProvider, listAiAccounts } from './ai-credentials.js';
+import { listProviderPlugins } from './provider-plugins.js';
 import { enqueue, resumeUnfinished } from './queue.js';
 import { addMessage, createChat, createTask, deleteChat, flushStore, getChat, getTask, getUser, listChats, tasksOfChat, upsertUser } from './store.js';
 import type { Mode } from './types.js';
@@ -163,6 +164,14 @@ app.post('/auth/integration-token', {
   preHandler: rateLimit('issue-integration-token', 10, 60 * 60 * 1000, 'Saatlik entegrasyon anahtarı oluşturma sınırına ulaşıldı.'),
 }, async (req) => ({ token: signToken(uid(req), 'integration', 90 * 86400) }));
 app.get('/providers', async (req) => listProviders(uid(req)));
+app.get('/provider-plugins', async () => ({
+  maxAgentsPerTask: 16,
+  accountProviders: AI_PROVIDERS,
+  plugins: [
+    { id: 'gemini', label: 'Google Gemini', protocol: 'google-generative-language' },
+    ...listProviderPlugins(),
+  ],
+}));
 
 app.get('/ai-accounts', async (req) => listAiAccounts(uid(req)));
 app.post('/ai-accounts', {
@@ -271,7 +280,7 @@ app.post('/chats/:id/tasks', {
   let providers: string[];
   let subtasks: { provider: string; prompt: string }[] = [];
   if (mode === 'split') {
-    if (!Array.isArray(raw.subtasks) || raw.subtasks.length < 1 || raw.subtasks.length > 4 ||
+    if (!Array.isArray(raw.subtasks) || raw.subtasks.length < 1 || raw.subtasks.length > 16 ||
         raw.subtasks.some(item => {
           if (!item || typeof item !== 'object' || Array.isArray(item)) return true;
           const sub = item as Record<string, unknown>;
@@ -280,15 +289,15 @@ app.post('/chats/:id/tasks', {
         })) {
       return reply.code(400).send({
         error: 'INVALID_SUBTASKS',
-        message: 'Farklı görevler modunda 1-4 satır sağlayıcı-kimliği: görev biçiminde olmalı.',
+        message: 'Farklı görevler modunda 1-16 satır sağlayıcı-kimliği: görev biçiminde olmalı.',
       });
     }
     subtasks = raw.subtasks as { provider: string; prompt: string }[];
     providers = subtasks.map(item => item.provider);
   } else {
     if (raw.providers !== undefined &&
-        (!Array.isArray(raw.providers) || raw.providers.length > 4 || raw.providers.some(id => !providerId(id)))) {
-      return reply.code(400).send({ error: 'INVALID_PROVIDERS', message: 'En fazla dört geçerli sağlayıcı seçebilirsin.' });
+        (!Array.isArray(raw.providers) || raw.providers.length > 16 || raw.providers.some(id => !providerId(id)))) {
+      return reply.code(400).send({ error: 'INVALID_PROVIDERS', message: 'Bir görevde en fazla 16 AI katılımcısı seçebilirsin.' });
     }
     providers = raw.providers === undefined
       ? [firstApiProvider(uid(req))?.id ?? ''].filter(Boolean)
@@ -321,6 +330,19 @@ app.post('/chats/:id/tasks', {
   if (manager && !providerId(manager)) {
     return reply.code(400).send({ error: 'INVALID_MANAGER' });
   }
+  if (new Set(providers).size !== providers.length) {
+    return reply.code(400).send({ error: 'DUPLICATE_PROVIDERS', message: 'Aynı AI bağlantısını bir görevde iki kez seçme.' });
+  }
+  if (mode === 'manager' && (!manager || providers.filter(id => id !== manager).length < 1)) {
+    return reply.code(400).send({
+      error: 'MANAGER_REQUIRES_WORKERS',
+      message: 'Yönetici modunda bir yönetici AI ve en az bir farklı çalışan AI seçmelisin.',
+    });
+  }
+  if (new Set([...providers, ...(manager ? [manager] : [])]).size > 16) {
+    return reply.code(400).send({ error: 'TOO_MANY_PARTICIPANTS', message: 'Yönetici dahil bir görevde en fazla 16 AI katılımcısı olabilir.' });
+  }
+
   const catalog = listProviders(uid(req));
   const requestedProviders = [...providers, ...(manager ? [manager] : [])];
   const unavailable = [...new Set(requestedProviders)].filter(id =>
@@ -369,6 +391,22 @@ app.post('/chats/:id/tasks', {
 app.get('/tasks/:id', async (req, reply) => {
   const t = getTask((req.params as any).id);
   return t && t.userId === uid(req) ? t : reply.code(404).send({ error: 'Görev yok' });
+});
+app.get('/tasks/:id/events', async (req, reply) => {
+  const t = getTask((req.params as any).id);
+  if (!t || t.userId !== uid(req)) return reply.code(404).send({ error: 'Görev yok' });
+  const rawAfter = Number((req.query as any).after ?? 0);
+  if (!Number.isSafeInteger(rawAfter) || rawAfter < 0) {
+    return reply.code(400).send({ error: 'INVALID_EVENT_CURSOR', message: 'Olay sıra numarası geçersiz.' });
+  }
+  const events = (t.events ?? []).filter(event => event.sequence > rawAfter);
+  return {
+    taskId: t.id,
+    chatId: t.chatId,
+    status: t.status,
+    events,
+    lastSequence: (t.events ?? []).at(-1)?.sequence ?? rawAfter,
+  };
 });
 
 // ---- Chrome eklentisi köprüsü ----
