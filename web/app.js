@@ -71,6 +71,7 @@ async function refreshGithubStatus() {
   } catch (e) { $('#ghBtn').textContent = 'GitHub bağlantı durumu alınamadı'; }
 }
 async function refreshProviders() {
+  const selected = new Set([...document.querySelectorAll('input[name=prov]:checked')].map(input => input.value));
   const provs = await api('/providers');
   $('#provs').innerHTML = provs.map(p => {
     const connected = p.kind === 'bridge' ? !!p.connected : !!p.available;
@@ -82,7 +83,7 @@ async function refreshProviders() {
       ? `<a class="provider-site" href="${esc(p.siteUrl)}" target="_blank" rel="noopener noreferrer">Siteyi aç / giriş yap ↗</a>`
       : '';
     return `<label class="provider-card" title="${esc(p.label)}">
-      <input type="checkbox" name="prov" value="${esc(p.id)}" ${p.available ? '' : 'disabled'}>
+      <input type="checkbox" name="prov" value="${esc(p.id)}" ${p.available ? '' : 'disabled'} ${selected.has(p.id) && p.available ? 'checked' : ''}>
       <span class="provider-copy"><strong>${esc(p.label)}</strong><small>${detail}</small></span>
       <span class="provider-state ${connected ? '' : 'offline'}">${state}</span>
       ${site}
@@ -137,25 +138,58 @@ async function renderChat() {
 }
 
 $('#send').onsubmit = async e => {
-  e.preventDefault(); $('#err').textContent = '';
+  e.preventDefault();
+  $('#err').textContent = '';
   try {
-    if (!chatId) await $('#newChat').onclick();
-    const mode = $('#mode').value, text = $('#prompt').value.trim();
-    const body = { mode, repo: $('#repo').value || undefined, topic: $('#topic').value || undefined,
+    const mode = $('#mode').value;
+    const text = $('#prompt').value.trim();
+    if (!text) {
+      $('#err').textContent = 'Önce göndermek istediğin görevi yaz.';
+      $('#prompt').focus();
+      return;
+    }
+
+    const body = {
+      mode,
+      repo: $('#repo').value || undefined,
+      topic: $('#topic').value || undefined,
       files: $('#files').value ? $('#files').value.split(',').map(s => s.trim()).filter(Boolean) : undefined,
-      edit: $('#edit').checked, autoCommit: $('#auto').checked, manager: $('#mgr').value || undefined };
+      edit: $('#edit').checked,
+      autoCommit: $('#auto').checked,
+      manager: $('#mgr').value || undefined,
+    };
+
     if (mode === 'split') {
-      const knownProviders = [...document.querySelectorAll('input[name=prov]')].map(i => i.value).sort((a, b) => b.length - a.length);
+      const knownProviders = [...document.querySelectorAll('input[name=prov]')]
+        .map(input => input.value)
+        .sort((a, b) => b.length - a.length);
       body.subtasks = text.split(/\r?\n/).map(line => {
         const provider = knownProviders.find(id => line.trimStart().startsWith(id + ':'));
         return provider ? { provider, prompt: line.trimStart().slice(provider.length + 1).trim() } : null;
-      }).filter(x => x && x.prompt);
+      }).filter(item => item && item.prompt);
+      if (!body.subtasks.length) {
+        $('#err').textContent = 'Her satıra web:chatgpt: görev biçiminde bir sağlayıcı ve görev yaz.';
+        return;
+      }
     } else {
       body.prompt = text;
-      body.providers = [...document.querySelectorAll('input[name=prov]:checked')].map(i => i.value);
+      body.providers = [...document.querySelectorAll('input[name=prov]:checked')].map(input => input.value);
+      if (!body.providers.length) {
+        $('#err').textContent = 'Henüz hazır bir AI seçilmedi. Sağlayıcı kartından en az bir bağlı AI seç veya eklentiyi bağlayıp sağlayıcıları yenile.';
+        return;
+      }
+      if (mode === 'single' && body.providers.length !== 1) {
+        $('#err').textContent = 'Tekli modda yalnızca bir AI sağlayıcısı seç.';
+        return;
+      }
     }
+
+    if (!chatId) await $('#newChat').onclick();
     await api(`/chats/${chatId}/tasks`, { method: 'POST', body: JSON.stringify(body) });
-    $('#prompt').value = ''; renderChat();
-  } catch (er) { $('#err').textContent = er.message; }
+    $('#prompt').value = '';
+    renderChat();
+  } catch (er) {
+    $('#err').textContent = er.message;
+  }
 };
 init().catch(e => { $('#loginErr').textContent = e.message; });
