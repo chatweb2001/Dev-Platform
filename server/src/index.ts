@@ -336,9 +336,6 @@ app.post('/chats/:id/tasks', {
   if (manager && !providerId(manager)) {
     return reply.code(400).send({ error: 'INVALID_MANAGER' });
   }
-  if (new Set(providers).size !== providers.length) {
-    return reply.code(400).send({ error: 'DUPLICATE_PROVIDERS', message: 'Aynı AI bağlantısını bir görevde iki kez seçme.' });
-  }
   if (mode === 'manager' && (!manager || providers.filter(id => id !== manager).length < 1)) {
     return reply.code(400).send({
       error: 'MANAGER_REQUIRES_WORKERS',
