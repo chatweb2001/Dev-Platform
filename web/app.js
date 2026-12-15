@@ -40,7 +40,7 @@ $('#devForm').onsubmit = async e => {
 
 async function start() {
   $('#login').classList.add('hide'); $('#app').classList.remove('hide');
-  $('#outBtn').classList.remove('hide'); $('#extBtn').classList.remove('hide'); $('#ideBtn').classList.remove('hide');
+  $('#outBtn').classList.remove('hide'); $('#extBtn').classList.remove('hide'); $('#ideBtn').classList.remove('hide'); $('#apiBtn').classList.remove('hide');
   $('#who').textContent = (await api('/me')).email;
   $('#ghBtn').classList.remove('hide');
   $('#providerRefresh').classList.remove('hide');
@@ -50,8 +50,15 @@ async function start() {
 }
 $('#outBtn').onclick = logout;
 $('#extBtn').onclick = async () => {
-  const t = (await api('/auth/extension-token', { method: 'POST' })).token;
-  prompt('Chrome eklentisine yapıştır (1 yıl geçerli, sadece köprü için):', t);
+  const label = prompt('Bu Chrome profilindeki AI hesabına bir ad ver. Örn: ChatGPT kişisel veya Claude iş. Her ayrı Chrome profili için ayrı anahtar oluştur.', 'Chrome AI hesabı');
+  if (!label || !label.trim()) return;
+  try {
+    const created = await api('/auth/extension-token', {
+      method: 'POST',
+      body: JSON.stringify({ label: label.trim() }),
+    });
+    prompt(`${created.label} bağlantı anahtarı · yalnızca bu Chrome profili için:`, created.token);
+  } catch (e) { alert(e.message); }
 };
 
 
@@ -78,17 +85,37 @@ async function refreshProviders() {
     const state = p.kind === 'bridge'
       ? (connected ? 'Bağlı · Chrome' : 'Eklenti bekleniyor')
       : (connected ? 'API hazır' : 'API anahtarı yok');
-    const detail = p.kind === 'bridge' ? 'Tarayıcı oturumun üzerinden' : 'Sunucu API bağlantısı';
+    const detail = p.kind === 'bridge'
+      ? 'Chrome profilindeki oturum üzerinden'
+      : (p.accountProvider ? 'Kişisel API hesabı · sunucuda şifreli' : 'Sunucu API bağlantısı');
     const site = p.siteUrl
       ? `<a class="provider-site" href="${esc(p.siteUrl)}" target="_blank" rel="noopener noreferrer">Siteyi aç / giriş yap ↗</a>`
       : '';
-    return `<label class="provider-card" title="${esc(p.label)}">
-      <input type="checkbox" name="prov" value="${esc(p.id)}" ${p.available ? '' : 'disabled'} ${selected.has(p.id) && p.available ? 'checked' : ''}>
-      <span class="provider-copy"><strong>${esc(p.label)}</strong><small>${detail}</small></span>
-      <span class="provider-state ${connected ? '' : 'offline'}">${state}</span>
-      ${site}
-    </label>`;
+    const remove = p.accountProvider && p.accountId
+      ? `<button type="button" class="provider-remove" data-remove-account="${esc(p.accountId)}">Hesabı sil</button>`
+      : '';
+    return `<div class="provider-shell">
+      <label class="provider-card" title="${esc(p.label)}">
+        <input type="checkbox" name="prov" value="${esc(p.id)}" ${p.available ? '' : 'disabled'} ${selected.has(p.id) && p.available ? 'checked' : ''}>
+        <span class="provider-copy"><strong>${esc(p.label)}</strong><small>${detail}</small></span>
+        <span class="provider-state ${connected ? '' : 'offline'}">${state}</span>
+        ${site}
+      </label>
+      ${remove}
+    </div>`;
   }).join('');
+  document.querySelectorAll('[data-remove-account]').forEach(button => {
+    button.onclick = async event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const id = button.dataset.removeAccount;
+      if (!confirm('Bu API hesabının şifreli anahtarı sunucudan silinsin mi?')) return;
+      try {
+        await api('/ai-accounts/' + encodeURIComponent(id), { method: 'DELETE' });
+        await refreshProviders();
+      } catch (error) { $('#err').textContent = error.message; }
+    };
+  });
 }
 $('#ghBtn').onclick = async () => {
   try {
@@ -103,6 +130,26 @@ $('#ghBtn').onclick = async () => {
   } catch (e) { alert(e.message); }
 };
 $('#providerRefresh').onclick = () => refreshProviders().catch(e => { $('#err').textContent = e.message; });
+$('#apiBtn').onclick = () => $('#apiAccountDialog').showModal();
+$('#apiAccountCancel').onclick = () => $('#apiAccountDialog').close();
+$('#apiAccountForm').onsubmit = async event => {
+  event.preventDefault();
+  $('#apiAccountErr').textContent = '';
+  const body = {
+    provider: $('#apiProvider').value,
+    label: $('#apiLabel').value.trim(),
+    apiKey: $('#apiKey').value.trim(),
+    model: $('#apiModel').value.trim() || undefined,
+  };
+  try {
+    await api('/ai-accounts', { method: 'POST', body: JSON.stringify(body) });
+    $('#apiKey').value = '';
+    $('#apiAccountDialog').close();
+    await refreshProviders();
+  } catch (error) {
+    $('#apiAccountErr').textContent = error.message;
+  }
+};
 
 async function loadChats() {
   const list = await api('/chats');
