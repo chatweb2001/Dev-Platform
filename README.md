@@ -1,6 +1,6 @@
 # Dev Platform
 
-**Web + Chrome AI köprüsü + GitHub proje alanı + VS Code + Unity + Minecraft araçları.**
+**Web + çoklu AI sağlayıcı eklentileri + canlı AI takım sohbeti + Chrome AI köprüsü + GitHub + VS Code + Unity + Minecraft.**
 
 Dev Platform, kullanıcı mesajını seçilen AI sağlayıcısına yönlendirir; cevabı, sohbeti ve arka plandaki görevi sunucuda saklar. GitHub dosyalarını okur, AI tarafından üretilen dosya değişikliklerini doğrular ve kullanıcının GitHub hesabında yazma izni varsa seçili depoya aktarır.
 
@@ -29,12 +29,22 @@ Dev Platform, kullanıcı mesajını seçilen AI sağlayıcısına yönlendirir;
 
 Görevler sunucu tarafında yürütülür. Web sayfasını, Chrome sekmesini veya Electron penceresini kapatmak işi durdurmaz. Sunucu açık kaldığı sürece görev devam eder. Görev ve sohbet verileri sunucunun kalıcı veri klasörüne yazılır; sunucu yeniden başladığında `queued/running` görevler kuyruğa alınır.
 
+### Canlı AI takım sohbeti
+
+- Bir görevde yönetici dahil en fazla **16 AI katılımcısı** seçilebilir. Hesap ekleme sayısı için dört hesap sınırı yoktur.
+- Her AI başladığında, mesaj yazdığında, başka bir AI'ya soru gönderdiğinde, yanıt aldığında veya tamamlandığında olay akışına kaydedilir. Arayüz bu akışı yaklaşık 1,5 saniyede bir yeniler.
+- Her mesaj gönderen AI'nın hesap adı ve rolünü (Yönetici / Çalışan) gösterir. Soru ve yanıt mesajlarında alıcı ile konu kapsamı (Görev / Genel) de görünür.
+- Her görev akışında, kullanıcı hesabı ile oturum açıldığında aynı sohbeti ve görevi açan paylaşılabilir bağlantı vardır. Sohbet bağlantısı herkese açık anonim erişim vermez; aynı kullanıcı hesabıyla giriş gerekir.
+- AI, yalnızca göreve seçilmiş başka AI katılımcılarına soru gönderebilir. Bu, özel `[[ASK_AI provider="tam-provider-kimliği" scope="task"]]soru[[/ASK_AI]]` mesaj biçimiyle çalışır. Soru sormak isteğe bağlıdır; Dev Platform soru sayısını görev başına 12 ile sınırlar.
+- **AI'lar gerektiğinde birbirine soru sorabilsin** varsayılan olarak açıktır. **Görev dışı/genel sorulara da izin ver** seçeneği varsayılan olarak kapalıdır. Bu seçenek kapalıyken genel konulu mesajlar gönderilmez.
+- Takım/ayrı görevler modlarında AI'lar seçtikleri takım arkadaşlarıyla haberleşebilir. Yönetici modunda yönetici planı hazırlar, çalışanlara görev dağıtır, aralarındaki soruları ve sonuçları takip eder, ardından nihai değerlendirmeyi yazar.
+
 ## 3. AI sağlayıcıları ve ücretsiz kullanım
 
 İki bağlantı şekli vardır:
 
 - **Sunucu API bağlantıları:** Gemini API, Groq, OpenRouter ve Mistral. İstersen sunucunun `server/.env` dosyasına ortak anahtar tanımlarsın.
-- **Kişisel API hesapları:** Web panelindeki **API hesabı ekle** düğmesinden kendi Gemini, Groq, OpenRouter veya Mistral anahtarını kullanıcı hesabına bağlarsın. Aynı sağlayıcıdan birden fazla hesap eklenebilir. Anahtarlar AES-GCM ile şifrelenerek `server/data/ai-credentials.json` dosyasında tutulur; API yanıtı hiçbir zaman tarayıcıya geri göndermez.
+- **Kişisel API hesapları:** Web panelindeki **API hesabı ekle** düğmesinden Gemini, Groq, OpenRouter, Mistral, OpenAI, DeepSeek API, xAI veya Together AI anahtarını kullanıcı hesabına bağlarsın. Aynı sağlayıcıdan birden fazla hesap eklenebilir. Anahtarlar AES-GCM ile şifrelenerek `server/data/ai-credentials.json` dosyasında tutulur; API yanıtı hiçbir zaman tarayıcıya geri göndermez.
 - **Web sağlayıcıları:** ChatGPT, Claude.ai, Gemini Web ve DeepSeek. Chrome eklentisi, bağlı Chrome profilindeki oturumu kullanır. Aynı web sağlayıcısının farklı hesaplarını kullanmak için her AI hesabını ayrı bir Chrome profiline ekleyip her profil için ayrı Dev Platform Chrome bağlantı anahtarı oluştur.
 
 Ücretsiz kullanım sınırsız veya garanti değildir. Ücretsiz API modellerinde istek/gün kotası, model erişimi ve hesap uygunluğu sağlayıcı tarafından belirlenir. Örneğin OpenRouter ücretsiz model yönlendiricisi ücretsiz modelleri seçebilir ama ücretsiz kullanım oran sınırlıdır; Gemini API ücretsiz katmanı da her proje/hesap için garanti değildir. Güncel kotaları sağlayıcının kendi panelinden kontrol et.
@@ -57,6 +67,15 @@ Chrome köprüsü giriş sayfasını açabilir ve uygun olduğunda “Google ile
 
 Google ile giriş, Dev Platform kullanıcı hesabını oluşturur. Her kullanıcı ayrıca kendi GitHub OAuth hesabını bağlar; bir kullanıcının GitHub erişim anahtarı diğer kullanıcılarla paylaşılmaz. API anahtarları ve Chrome bağlantıları da kullanıcı kimliğine göre ayrılır. Yerel geliştirici girişi yalnızca `NODE_ENV=development` ve `ALLOW_DEV_LOGIN=1` birlikteyken kullanılmalıdır.
 
+
+### AI sağlayıcı eklenti mimarisi
+
+API sağlayıcıları `server/src/provider-plugins.ts` içindeki güvenilir sağlayıcı eklenti kayıt defterinden yüklenir. OpenAI Chat Completions protokolüyle uyumlu yeni bir servis eklemek için:
+1. Sunucu tarafında yalnızca resmi HTTPS API uç noktasını ve varsayılan modelini tanımlayan bir eklenti kaydı ekle.
+2. Servis kimliğini `server/src/ai-credentials.ts` içindeki `AI_PROVIDERS` listesine ve hesap kimlik doğrulama/sağlayıcı seçimi eşlemesine ekle.
+3. Web arayüzündeki API sağlayıcı listesine ekle; yeni sağlayıcıyı testlerle doğrula.
+
+Örnek eklentiler Groq, OpenRouter, Mistral, OpenAI, DeepSeek API, xAI ve Together AI'dır. Web arayüzünde API anahtarları kullanıcı bazında şifreli saklanır. Özel protokol kullanan bir AI servisi için `Provider` arayüzünü uygulayan güvenilir sunucu adaptörü gerekir. Kullanıcıdan rastgele bir API URL'si alıp sunucunun ona istek atmasına izin verilmez; bu, sunucuyu SSRF saldırılarına açabilir.
 
 ## 4. Windows'ta yerel çalıştırma
 
