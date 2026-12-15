@@ -18,9 +18,11 @@ const badge = t => chrome.action.setBadgeText({ text: t });
 
 async function api(path, opt = {}) {
   const { server, token } = await cfg();
-  return fetch(server.replace(/\/$/, '') + path, {
-    ...opt, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
-  });
+  const headers = { ...(opt.headers || {}), authorization: 'Bearer ' + token };
+  // GET /bridge/pull has no request body: do not send JSON content-type
+  // without a body, because Fastify rejects an empty JSON payload with 400.
+  if (opt.body !== undefined) headers['content-type'] = 'application/json';
+  return fetch(server.replace(/\/$/, '') + path, { ...opt, headers });
 }
 
 async function heartbeat() {
