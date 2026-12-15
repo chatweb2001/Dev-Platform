@@ -264,8 +264,11 @@ app.post('/chats/:id/tasks', {
     return reply.code(400).send({ error: 'DUPLICATE_PROVIDERS', message: 'Aynı sağlayıcıyı bir görevde birden fazla seçme.' });
   }
 
+  if (raw.manager !== undefined && typeof raw.manager !== 'string') {
+    return reply.code(400).send({ error: 'INVALID_MANAGER' });
+  }
   const manager = typeof raw.manager === 'string' && raw.manager.trim() ? raw.manager.trim() : undefined;
-  if (raw.manager !== undefined && manager && !providerId(manager)) {
+  if (manager && !providerId(manager)) {
     return reply.code(400).send({ error: 'INVALID_MANAGER' });
   }
   const catalog = listProviders(uid(req));
