@@ -4,7 +4,7 @@ import { parseChanges } from './changes.js';
 import { config } from './config.js';
 import { commitFiles, fileUrl, getAccess, getFile } from './github.js';
 import { runMode, setExtra } from './modes.js';
-import { addMessage, allTasks, getChat, getTask, saveTask } from './store.js';
+import { addMessage, addTaskEvent, allTasks, getChat, getTask, saveTask } from './store.js';
 import type { Task } from './types.js';
 
 const q: string[] = [];
@@ -64,9 +64,29 @@ async function runTask(id: string) {
     if (t.edit || t.autoCommit) {
       try { await applyResult(t); } catch (e) { t.error = `GitHub aktarımı başarısız: ${(e as Error).message}`; }
     }
-    if (chat) addMessage(chat, { role: 'assistant', content: t.result, provider: t.mode });
+    if (chat) addMessage(chat, {
+      role: 'assistant',
+      content: t.result,
+      provider: t.mode === 'manager' ? `Yönetici: ${t.manager ?? t.providers[0]}` : t.providers.join(', '),
+    });
+    addTaskEvent(t, {
+      kind: 'status',
+      senderId: 'system',
+      senderLabel: 'Dev Platform',
+      senderRole: 'system',
+      scope: 'task',
+      content: 'Görev tamamlandı.',
+    });
   } catch (e) {
     t.status = 'failed'; t.error = (e as Error).message;
+    addTaskEvent(t, {
+      kind: 'status',
+      senderId: 'system',
+      senderLabel: 'Dev Platform',
+      senderRole: 'system',
+      scope: 'task',
+      content: `Görev başarısız: ${t.error}`,
+    });
   }
   saveTask(t);
 }
