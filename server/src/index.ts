@@ -319,19 +319,35 @@ app.get('/tasks/:id', async (req, reply) => {
 });
 
 // ---- Chrome eklentisi köprüsü ----
-app.post('/bridge/heartbeat', async (req) => {
-  const sites = (req.body as { sites?: string[] } | undefined)?.sites ?? [];
-  touchBridge(uid(req), sites);
-  return { ok: true };
+app.post('/bridge/heartbeat', async (req, reply) => {
+  const body = req.body as { sites?: unknown } | null;
+  if (!body || !Array.isArray(body.sites) || body.sites.length > BRIDGE_SITES.length ||
+      body.sites.some(site => !isBridgeSite(site))) {
+    return reply.code(400).send({ error: 'INVALID_BRIDGE_SITES', message: 'Chrome eklentisi geçerli AI site listesini göndermeli.' });
+  }
+  touchBridge(uid(req), body.sites as string[]);
+  return { ok: true, sites: body.sites };
 });
 app.get('/bridge/pull', async (req, reply) => {
-  const sites = String((req.query as any).sites ?? '').split(',').filter(Boolean);
+  const rawSites = String((req.query as any).sites ?? '');
+  const sites = rawSites ? rawSites.split(',').filter(Boolean) : [];
+  if (sites.length > BRIDGE_SITES.length || sites.some(site => !isBridgeSite(site))) {
+    return reply.code(400).send({ error: 'INVALID_BRIDGE_SITES' });
+  }
   const job = pullBridge(uid(req), sites);
   return job ?? reply.code(204).send();
 });
 app.post('/bridge/push', async (req, reply) => {
-  const b = req.body as { id: string; text?: string; error?: string };
-  return pushBridge(uid(req), b.id, b.text ?? '', b.error) ? { ok: true } : reply.code(404).send({ error: 'İş bulunamadı/zaman aşımı' });
+  const body = req.body as { id?: unknown; text?: unknown; error?: unknown } | null;
+  if (!body || typeof body.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(body.id) ||
+      (body.text !== undefined && (typeof body.text !== 'string' || body.text.length > 100000)) ||
+      (body.error !== undefined && (typeof body.error !== 'string' || body.error.length > 2000)) ||
+      (body.text === undefined && body.error === undefined)) {
+    return reply.code(400).send({ error: 'INVALID_BRIDGE_RESULT' });
+  }
+  return pushBridge(uid(req), body.id, typeof body.text === 'string' ? body.text : '', body.error as string | undefined)
+    ? { ok: true }
+    : reply.code(404).send({ error: 'İş bulunamadı, henüz alınmadı veya zaman aşımına uğradı.' });
 });
 
 // ---- GitHub (proje verisini çek, değişiklikleri anlık aktar) ----
@@ -371,4 +387,20 @@ app.post('/github/:owner/:repo/commit', {
 });
 
 resumeUnfinished();
-await app.listen({ port: config.port, host: '0.0.0.0' });
+await app.listen({ port: config.port, host: config.host });
+
+let shuttingDown = false;
+async function shutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  app.log.info({ signal }, 'Dev Platform gracefully shutting down');
+  closeBridge();
+  try {
+    await app.close();
+  } finally {
+    flushStore();
+    process.exit(0);
+  }
+}
+process.once('SIGINT', () => { void shutdown('SIGINT'); });
+process.once('SIGTERM', () => { void shutdown('SIGTERM'); });
