@@ -1,6 +1,6 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-let token = localStorage.getItem('dp_token') || '', chatId = null, timer = null, githubConnected = false;
+let token = localStorage.getItem('dp_token') || '', chatId = null, timer = null, githubConnected = false, deepLinkScrolled = false;
 
 async function api(path, opt = {}) {
   const headers = { ...(opt.headers || {}), ...(token ? { authorization: 'Bearer ' + token } : {}) };
@@ -47,6 +47,7 @@ async function start() {
   await refreshGithubStatus();
   await refreshProviders();
   await loadChats();
+  if (chatId) await renderChat();
 }
 $('#outBtn').onclick = logout;
 $('#extBtn').onclick = async () => {
@@ -159,35 +160,117 @@ $('#apiAccountForm').onsubmit = async event => {
 
 async function loadChats() {
   const list = await api('/chats');
-  $('#chats').innerHTML = list.map(c => `<div class="chat ${c.id === chatId ? 'on' : ''}" data-id="${c.id}"><span>${esc(c.title)}</span><a href="#" data-del="${c.id}" title="Sil">×</a></div>`).join('');
+  const requestedChat = new URLSearchParams(location.search).get('chat');
+  if (!chatId && requestedChat && list.some(item => item.id === requestedChat)) chatId = requestedChat;
+  $('#chats').innerHTML = list.map(item => `<div class="chat ${item.id === chatId ? 'on' : ''}" data-id="${item.id}"><span>${esc(item.title)}</span><a href="#" data-del="${item.id}" title="Sil">×</a></div>`).join('');
   document.querySelectorAll('.chat').forEach(el => el.onclick = e => {
-    if (e.target.dataset.del) { e.preventDefault(); if (confirm('Sohbet silinsin mi?')) api('/chats/' + e.target.dataset.del, { method: 'DELETE' }).then(() => { if (chatId === e.target.dataset.del) chatId = null; loadChats(); renderChat(); }); return; }
-    chatId = el.dataset.id; loadChats(); renderChat();
+    if (e.target.dataset.del) {
+      e.preventDefault();
+      if (confirm('Sohbet silinsin mi?')) api('/chats/' + e.target.dataset.del, { method: 'DELETE' }).then(() => {
+        if (chatId === e.target.dataset.del) chatId = null;
+        loadChats().then(renderChat);
+      });
+      return;
+    }
+    chatId = el.dataset.id;
+    deepLinkScrolled = false;
+    loadChats().then(renderChat);
   });
 }
 $('#newChat').onclick = async () => {
   const c = await api('/chats', { method: 'POST', body: JSON.stringify({ title: 'Sohbet ' + new Date().toLocaleString('tr-TR'), repo: $('#repo').value || undefined }) });
-  chatId = c.id; await loadChats(); renderChat();
+  chatId = c.id; deepLinkScrolled = false; await loadChats(); renderChat();
 };
 
 async function renderChat() {
   clearTimeout(timer);
-  if (!chatId) { $('#msgs').innerHTML = '<p class="task">Sol taraftan bir sohbet seç veya yeni oluştur.</p>'; return; }
+  if (!chatId) {
+    $('#msgs').innerHTML = '<p class="task">Sol taraftan bir sohbet seç veya yeni oluştur.</p>';
+    return;
+  }
   const [chat, tasks] = await Promise.all([api('/chats/' + chatId), api(`/chats/${chatId}/tasks`)]);
   if (chat.repo && !$('#repo').value) $('#repo').value = chat.repo;
   const msgs = chat.messages.map(m => `<div class="m ${m.role}">${esc(m.content)}</div>`).join('');
   const running = tasks.filter(t => t.status === 'queued' || t.status === 'running');
-  const info = tasks.slice(-5).map(t => {
-    let s = `Görev ${t.mode} · ${t.status}` + (t.subtasks.length ? ' · ' + t.subtasks.map(x => `${x.provider}:${x.status}`).join(', ') : '');
-    if (t.error) s += ' · hata: ' + t.error;
-    if (t.commit) s += ` · <a href="${esc(t.commit)}" target="_blank">commit</a>`;
-    if (t.readOnly && t.viewLinks?.length) s += ' · yazma yetkisi yok, görüntüle: ' + t.viewLinks.map(l => `<a href="${esc(l)}" target="_blank" rel="noopener noreferrer">${esc(l.split('/').pop())}</a>`).join(', ');
-    else if (t.viewLinks?.length) s += ' · dosyaları görüntüle: ' + t.viewLinks.map(l => `<a href="${esc(l)}" target="_blank" rel="noopener noreferrer">${esc(l.split('/').pop())}</a>`).join(', ');
-    return `<div class="task">${s}</div>`;
+
+  const nameFor = id => {
+    const item = [...document.querySelectorAll('input[name=prov]')].find(input => input.value === id);
+    const option = [...$('#mgr').options].find(entry => entry.value === id);
+    return item?.dataset.label || option?.textContent || id || 'AI';
+  };
+  const kindLabels = {
+    status: 'Durum',
+    message: 'AI mesajı',
+    question: 'AI sorusu',
+    answer: 'AI yanıtı',
+    system: 'Sistem',
+  };
+  const roleLabels = { manager: 'YÖNETİCİ', agent: 'ÇALIŞAN', system: 'SİSTEM', user: 'KULLANICI' };
+  const taskCards = tasks.slice(-8).map(t => {
+    const chatUrl = new URL(location.href);
+    chatUrl.searchParams.set('chat', chat.id);
+    chatUrl.searchParams.set('task', t.id);
+    const managerLabel = t.mode === 'manager'
+      ? (nameFor(t.manager) || t.manager || nameFor(t.providers?.[0]))
+      : '';
+    const participants = (t.mode === 'manager' ? [t.manager, ...(t.providers || [])] : (t.providers || []))
+      .filter(Boolean);
+    const eventItems = (t.events || []).slice(-80).map(event => {
+      const recipient = event.recipientLabel
+        ? ` <span class="agent-pill">→ ${esc(event.recipientLabel)}</span>`
+        : '';
+      const scope = event.kind === 'question' || event.kind === 'answer'
+        ? `<span class="agent-pill">${event.scope === 'general' ? 'Genel konu' : 'Görev konusu'}</span>`
+        : '';
+      const timestamp = event.createdAt
+        ? new Date(event.createdAt).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })
+        : '';
+      return `<article class="agent-event" data-role="${esc(event.senderRole)}" data-kind="${esc(event.kind)}">
+        <div class="agent-event-head">
+          <strong>${esc(event.senderLabel)}</strong>
+          <span class="agent-pill">${roleLabels[event.senderRole] || 'AI'}</span>
+          <span class="agent-pill">${kindLabels[event.kind] || 'Mesaj'}</span>
+          ${recipient}${scope}
+          <span style="margin-left:auto;color:var(--muted-2)">${esc(timestamp)}</span>
+        </div>
+        <div class="agent-event-content">${esc(event.content)}</div>
+        <div class="agent-event-foot"><a href="${esc(chatUrl.toString())}">Bu görev sohbetini aç ↗</a></div>
+      </article>`;
+    }).join('');
+    const stateLabel = { queued: 'Sırada', running: 'Çalışıyor', done: 'Tamamlandı', failed: 'Başarısız' }[t.status] || t.status;
+    const modeLabel = { single: 'Tekli', team: 'Birlikte', split: 'Ayrı görevler', manager: 'Yönetici + çalışanlar' }[t.mode] || t.mode;
+    const summary = `Görev ${modeLabel} · ${stateLabel}`;
+    const manager = managerLabel
+      ? `<span class="manager-name">Yönetici: ${esc(managerLabel)}</span>`
+      : '';
+    const people = participants.length ? `<span>${participants.length} AI katılımcısı</span>` : '';
+    const noEvents = !eventItems ? '<div class="agent-empty">Henüz AI mesajı yok.</div>' : '';
+    let footer = '';
+    if (t.error) footer += `<div class="agent-empty">Hata: ${esc(t.error)}</div>`;
+    if (t.commit) footer += `<div class="agent-empty">GitHub commit: <a href="${esc(t.commit)}" target="_blank" rel="noopener noreferrer">değişiklikleri aç ↗</a></div>`;
+    if (t.viewLinks?.length) footer += `<div class="agent-empty">${t.readOnly ? 'Yazma yetkisi yok · görüntüleme:' : 'Dosyaları görüntüle:'} ${t.viewLinks.map(link => `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(link.split('/').pop())}</a>`).join(' · ')}</div>`;
+    return `<section class="agent-task" id="task-${esc(t.id)}">
+      <header class="agent-task-head">
+        <strong>${summary}</strong>${manager}${people}
+        <a href="${esc(chatUrl.toString())}" target="_blank" rel="noopener noreferrer">Sohbet bağlantısı ↗</a>
+      </header>
+      ${eventItems || noEvents}
+      ${footer}
+    </section>`;
   }).join('');
-  const box = $('#msgs'), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
-  box.innerHTML = msgs + info; if (atEnd) box.scrollTop = box.scrollHeight;
-  if (running.length) timer = setTimeout(renderChat, 2000);
+  const box = $('#msgs');
+  const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 100;
+  box.innerHTML = msgs + `<div class="agent-feed">${taskCards}</div>`;
+  if (atEnd) box.scrollTop = box.scrollHeight;
+  const requestedTask = new URLSearchParams(location.search).get('task');
+  if (requestedTask && !deepLinkScrolled) {
+    const target = document.getElementById('task-' + requestedTask);
+    if (target) {
+      target.scrollIntoView({ block: 'center' });
+      deepLinkScrolled = true;
+    }
+  }
+  if (running.length) timer = setTimeout(renderChat, 1500);
 }
 
 $('#send').onsubmit = async e => {
@@ -209,7 +292,9 @@ $('#send').onsubmit = async e => {
       files: $('#files').value ? $('#files').value.split(',').map(s => s.trim()).filter(Boolean) : undefined,
       edit: $('#edit').checked,
       autoCommit: $('#auto').checked,
-      manager: $('#mgr').value || undefined,
+      manager: mode === 'manager' ? ($('#mgr').value || undefined) : undefined,
+      peerQuestions: $('#peerQuestions').checked,
+      generalQuestions: $('#generalQuestions').checked,
     };
 
     if (mode === 'split') {
@@ -232,7 +317,18 @@ $('#send').onsubmit = async e => {
       }
     } else {
       body.prompt = text;
-      body.providers = [...document.querySelectorAll('input[name=prov]:checked')].map(input => input.value);
+      const selectedProviders = [...document.querySelectorAll('input[name=prov]:checked')].map(input => input.value);
+      body.providers = mode === 'manager'
+        ? selectedProviders.filter(id => id !== body.manager)
+        : selectedProviders;
+      if (mode === 'manager' && !body.manager) {
+        $('#err').textContent = 'Yönetici + çalışanlar modunda yönetici AI hesabını da seç.';
+        return;
+      }
+      if (mode === 'manager' && !body.providers.length) {
+        $('#err').textContent = 'Yönetici dışında en az bir farklı çalışan AI hesabı seç.';
+        return;
+      }
       if (!body.providers.length) {
         $('#err').textContent = 'Henüz hazır bir AI seçilmedi. Sağlayıcı kartından en az bir bağlı AI seç veya eklentiyi bağlayıp sağlayıcıları yenile.';
         return;

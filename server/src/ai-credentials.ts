@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
 
-export const AI_PROVIDERS = ['gemini', 'groq', 'openrouter', 'mistral'] as const;
+export const AI_PROVIDERS = ['gemini', 'groq', 'openrouter', 'mistral', 'openai', 'deepseek', 'xai', 'together'] as const;
 export type AiProviderKey = typeof AI_PROVIDERS[number];
 
 type EncryptedAccount = {

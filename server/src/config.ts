@@ -74,5 +74,9 @@ export const config = {
     groq: () => process.env.GROQ_API_KEY ?? '',
     openrouter: () => process.env.OPENROUTER_API_KEY ?? '',
     mistral: () => process.env.MISTRAL_API_KEY ?? '',
+    openai: () => process.env.OPENAI_API_KEY ?? '',
+    deepseek: () => process.env.DEEPSEEK_API_KEY ?? '',
+    xai: () => process.env.XAI_API_KEY ?? '',
+    together: () => process.env.TOGETHER_API_KEY ?? '',
   },
 };

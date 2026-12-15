@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { config } from './config.js';
-import type { Chat, ChatMsg, Message, Task, User } from './types.js';
+import type { Chat, ChatMsg, Message, Task, TaskEvent, User } from './types.js';
 
 interface DB { chats: Record<string, Chat>; tasks: Record<string, Task>; users: Record<string, User> }
 const file = path.join(config.dataDir, 'db.json');
@@ -61,9 +61,34 @@ export function addMessage(c: Chat, m: ChatMsg & { provider?: string }): Message
   c.messages.push(msg); c.updatedAt = now(); save(); return msg;
 }
 
-export function createTask(t: Omit<Task, 'id' | 'createdAt' | 'updatedAt' | 'status'>): Task {
-  const task: Task = { ...t, id: randomUUID(), status: 'queued', createdAt: now(), updatedAt: now() };
+export function createTask(t: Omit<Task, 'id' | 'createdAt' | 'updatedAt' | 'status' | 'events'>): Task {
+  const task: Task = {
+    ...t,
+    events: [],
+    id: randomUUID(),
+    status: 'queued',
+    createdAt: now(),
+    updatedAt: now(),
+  };
   db.tasks[task.id] = task; save(); return task;
+}
+
+export function addTaskEvent(
+  task: Task,
+  event: Omit<TaskEvent, 'id' | 'sequence' | 'createdAt'>,
+): TaskEvent {
+  const events = task.events ?? (task.events = []);
+  const value: TaskEvent = {
+    ...event,
+    id: randomUUID(),
+    sequence: (events.at(-1)?.sequence ?? 0) + 1,
+    createdAt: now(),
+  };
+  events.push(value);
+  // Keep the persistent event timeline bounded; recent messages remain available.
+  if (events.length > 500) events.splice(0, events.length - 500);
+  saveTask(task);
+  return value;
 }
 export const getTask = (id: string) => db.tasks[id];
 export const allTasks = () => Object.values(db.tasks);
