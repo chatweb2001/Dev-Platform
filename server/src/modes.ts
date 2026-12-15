@@ -14,7 +14,7 @@ export const setExtra = (t: Task, s: string) => { extras.set(t, s); };
 const mk = (provider: string, prompt: string): SubTask => ({ id: randomUUID(), provider, prompt, status: 'queued' });
 
 async function ask(t: Task, provider: string, prompt: string, history: ChatMsg[]): Promise<string> {
-  const p = getProvider(provider);
+  const p = getProvider(provider, t.userId);
   if (!p) throw new Error(`Bilinmeyen sağlayıcı: ${provider}`);
   const full = [extras.get(t), prompt, t.edit || t.autoCommit ? FILE_PROTOCOL : ''].filter(Boolean).join('\n\n');
   return p.complete([...history, { role: 'user', content: full }], { repo: t.repo, topic: t.topic, userId: t.userId });
