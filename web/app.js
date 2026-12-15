@@ -96,7 +96,7 @@ async function refreshProviders() {
       : '';
     return `<div class="provider-shell">
       <label class="provider-card" title="${esc(p.label)}">
-        <input type="checkbox" name="prov" value="${esc(p.id)}" ${p.available ? '' : 'disabled'} ${selected.has(p.id) && p.available ? 'checked' : ''}>
+        <input type="checkbox" name="prov" value="${esc(p.id)}" data-label="${esc(p.label)}" ${p.available ? '' : 'disabled'} ${selected.has(p.id) && p.available ? 'checked' : ''}>
         <span class="provider-copy"><strong>${esc(p.label)}</strong><small>${detail}</small></span>
         <span class="provider-state ${connected ? '' : 'offline'}">${state}</span>
         ${site}
@@ -104,6 +104,12 @@ async function refreshProviders() {
       ${remove}
     </div>`;
   }).join('');
+  const manager = $('#mgr');
+  const managerValue = manager.value;
+  manager.innerHTML = '<option value="">Yönetici AI hesabını seç</option>' +
+    provs.filter(p => p.available).map(p => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join('');
+  if ([...manager.options].some(option => option.value === managerValue)) manager.value = managerValue;
+
   document.querySelectorAll('[data-remove-account]').forEach(button => {
     button.onclick = async event => {
       event.preventDefault();
@@ -208,14 +214,20 @@ $('#send').onsubmit = async e => {
 
     if (mode === 'split') {
       const knownProviders = [...document.querySelectorAll('input[name=prov]')]
-        .map(input => input.value)
-        .sort((a, b) => b.length - a.length);
+        .map(input => ({ id: input.value, label: input.dataset.label || input.value }))
+        .sort((a, b) => Math.max(b.id.length, b.label.length) - Math.max(a.id.length, a.label.length));
       body.subtasks = text.split(/\r?\n/).map(line => {
-        const provider = knownProviders.find(id => line.trimStart().startsWith(id + ':'));
-        return provider ? { provider, prompt: line.trimStart().slice(provider.length + 1).trim() } : null;
+        const value = line.trimStart();
+        const provider = knownProviders.find(item =>
+          value.startsWith(item.id + ':') ||
+          value.toLocaleLowerCase('tr-TR').startsWith(item.label.toLocaleLowerCase('tr-TR') + ':')
+        );
+        if (!provider) return null;
+        const prefix = value.startsWith(provider.id + ':') ? provider.id : provider.label;
+        return { provider: provider.id, prompt: value.slice(prefix.length + 1).trim() };
       }).filter(item => item && item.prompt);
       if (!body.subtasks.length) {
-        $('#err').textContent = 'Her satıra web:chatgpt: görev biçiminde bir sağlayıcı ve görev yaz.';
+        $('#err').textContent = 'Her satıra ekrandaki AI hesap adı: görev biçiminde yaz. Örn: ChatGPT · kişisel: UI tasarla.';
         return;
       }
     } else {
