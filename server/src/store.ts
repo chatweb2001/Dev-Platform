@@ -12,14 +12,28 @@ let db: DB = { chats: {}, tasks: {}, users: {} };
 if (fs.existsSync(file)) db = { ...db, ...JSON.parse(fs.readFileSync(file, 'utf8')) };
 
 let timer: NodeJS.Timeout | null = null;
+
+function writeDatabase() {
+  fs.mkdirSync(config.dataDir, { recursive: true });
+  const temporary = file + '.tmp';
+  fs.writeFileSync(temporary, JSON.stringify(db), { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(temporary, file);
+}
+
 function save() {
   if (timer) return;
   timer = setTimeout(() => {
     timer = null;
-    fs.mkdirSync(config.dataDir, { recursive: true });
-    fs.writeFileSync(file + '.tmp', JSON.stringify(db));
-    fs.renameSync(file + '.tmp', file);
+    writeDatabase();
   }, 200);
+}
+
+export function flushStore() {
+  if (timer) {
+    clearTimeout(timer);
+    timer = null;
+  }
+  writeDatabase();
 }
 const now = () => new Date().toISOString();
 
