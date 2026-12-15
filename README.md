@@ -65,6 +65,14 @@ pnpm dev:server
 
 Sunucu varsayılan olarak `http://localhost:3000` adresinde açılır. Tarayıcıda bu adresi aç.
 
+### Yerel sunucu güvenliği ve bağlantı izinleri
+
+- Yerel geliştirme örneği `127.0.0.1:3000` üzerinde dinler; aynı bilgisayardan erişim için kullanılır.
+- Chrome eklentisi bağlantıları için `chrome-extension://` origin'leri, web paneli için `WEB_ORIGINS` listesi kullanılır. Uzak web arayüzü kuruyorsan buraya yalnızca kendi HTTPS alan adını ekle.
+- Docker Compose sunucuyu konteyner içinde `0.0.0.0` üzerinde dinletir, fakat host portunu varsayılan olarak `127.0.0.1:3000` ile sınırlar.
+- Oturum ve köprü anahtarları HMAC imzalıdır. GitHub OAuth `state` değeri tek kullanımlıdır ve sunucu yeniden başlarsa eski OAuth işlemi yeniden başlatılmalıdır.
+- Geliştirici girişi yalnızca `NODE_ENV=development` iken kullanılabilir; internet erişimine açık sistemde kapalı tut.
+
 ### Google ile giriş
 
 Google Cloud Console'da bir **OAuth Client ID / Web application** oluştur. Uygulamanın yayınlanacağı adresi Authorized JavaScript origins listesine ekle ve üretilen Client ID'yi `GOOGLE_CLIENT_ID` alanına yaz. İzin verilen e-posta adreslerini sınırlamak için `ALLOWED_EMAILS` alanına virgülle ayırarak ekle. Boş bırakırsan doğrulanmış Google hesabı olan kişiler kayıt olabilir.
