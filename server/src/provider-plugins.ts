@@ -1,5 +1,3 @@
-import type { Provider } from './types.js';
-
 export interface OpenAiCompatiblePlugin {
   id: string;
   label: string;
@@ -36,7 +34,7 @@ export function listProviderPlugins() {
 
 // First-party plugins use a shared, well-defined OpenAI Chat Completions adapter.
 // Third-party adapters can register trusted code against this contract at server startup.
-[
+const firstPartyPlugins: OpenAiCompatiblePlugin[] = [
   { id: 'groq', label: 'Groq', protocol: 'openai-chat-completions', baseUrl: 'https://api.groq.com/openai/v1', defaultModel: 'llama-3.3-70b-versatile' },
   { id: 'openrouter', label: 'OpenRouter', protocol: 'openai-chat-completions', baseUrl: 'https://openrouter.ai/api/v1', defaultModel: 'openrouter/free' },
   { id: 'mistral', label: 'Mistral', protocol: 'openai-chat-completions', baseUrl: 'https://api.mistral.ai/v1', defaultModel: 'mistral-small-latest' },
@@ -44,4 +42,5 @@ export function listProviderPlugins() {
   { id: 'deepseek', label: 'DeepSeek API', protocol: 'openai-chat-completions', baseUrl: 'https://api.deepseek.com', defaultModel: 'deepseek-chat' },
   { id: 'xai', label: 'xAI', protocol: 'openai-chat-completions', baseUrl: 'https://api.x.ai/v1', defaultModel: 'grok-3-mini' },
   { id: 'together', label: 'Together AI', protocol: 'openai-chat-completions', baseUrl: 'https://api.together.xyz/v1', defaultModel: 'meta-llama/Llama-3.3-70B-Instruct-Turbo' },
-].forEach(registerProviderPlugin);
+];
+firstPartyPlugins.forEach(registerProviderPlugin);
