@@ -2,22 +2,27 @@ import { createHmac, timingSafeEqual, randomBytes } from 'node:crypto';
 import { config } from './config.js';
 
 export type Kind = 'session' | 'extension' | 'integration';
-type TokenPayload = { u: string; k: Kind; e: number };
+type TokenPayload = { u: string; k: Kind; e: number; i?: string; n?: string };
 
 const MAX_TOKEN_TTL_SECONDS = 365 * 24 * 60 * 60;
 const sign = (body: string) => createHmac('sha256', config.sessionSecret).update(body).digest('base64url');
 const validKinds = new Set<Kind>(['session', 'extension', 'integration']);
 
-export function signToken(uid: string, kind: Kind, ttlSec: number): string {
+export function signToken(uid: string, kind: Kind, ttlSec: number, extension?: { instanceId: string; label: string }): string {
   if (typeof uid !== 'string' || !uid.trim() || uid.length > 200) throw new Error('Geçersiz kullanıcı kimliği');
   if (!validKinds.has(kind)) throw new Error('Geçersiz token türü');
   if (!Number.isSafeInteger(ttlSec) || ttlSec < 1 || ttlSec > MAX_TOKEN_TTL_SECONDS) {
     throw new Error('Token geçerlilik süresi 1 saniye ile 365 gün arasında olmalı');
   }
+  if (extension && kind !== 'extension') throw new Error('Chrome bağlantı bilgileri yalnızca extension token için kullanılabilir');
+  if (extension && (!/^[a-f0-9-]{36}$/i.test(extension.instanceId) || !extension.label.trim() || extension.label.length > 80)) {
+    throw new Error('Geçersiz Chrome bağlantı kimliği veya hesap adı');
+  }
   const body = Buffer.from(JSON.stringify({
     u: uid,
     k: kind,
     e: Math.floor(Date.now() / 1000) + ttlSec,
+    ...(extension ? { i: extension.instanceId, n: extension.label.trim() } : {}),
   })).toString('base64url');
   return `${body}.${sign(body)}`;
 }
@@ -38,7 +43,16 @@ export function verifyToken(tok: string): { uid: string; kind: Kind } | null {
     if (typeof payload.u !== 'string' || !payload.u.trim() || payload.u.length > 200) return null;
     if (typeof payload.k !== 'string' || !validKinds.has(payload.k as Kind)) return null;
     if (!Number.isSafeInteger(payload.e) || (payload.e as number) <= Math.floor(Date.now() / 1000)) return null;
-    return { uid: payload.u, kind: payload.k as Kind };
+    if (payload.i !== undefined && (typeof payload.i !== 'string' || !/^[a-f0-9-]{36}$/i.test(payload.i))) return null;
+    if (payload.n !== undefined && (typeof payload.n !== 'string' || !payload.n.trim() || payload.n.length > 80)) return null;
+    if ((payload.i === undefined) !== (payload.n === undefined)) return null;
+    return {
+      uid: payload.u,
+      kind: payload.k as Kind,
+      ...(payload.k === 'extension'
+        ? { instanceId: payload.i ?? 'legacy', instanceLabel: payload.n ?? 'Eski Chrome bağlantısı' }
+        : {}),
+    };
   } catch {
     return null;
   }
