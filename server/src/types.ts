@@ -35,6 +35,8 @@ export interface Task {
   files?: string[];
   edit?: boolean;
   autoCommit?: boolean;
+  peerQuestions?: boolean;
+  generalQuestions?: boolean;
   subtasks: SubTask[]; status: Status; result?: string; error?: string;
   changes?: Change[]; commit?: string; readOnly?: boolean; viewLinks?: string[];
   events?: TaskEvent[];
