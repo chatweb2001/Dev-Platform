@@ -292,7 +292,7 @@ $('#send').onsubmit = async e => {
       files: $('#files').value ? $('#files').value.split(',').map(s => s.trim()).filter(Boolean) : undefined,
       edit: $('#edit').checked,
       autoCommit: $('#auto').checked,
-      manager: $('#mgr').value || undefined,
+      manager: mode === 'manager' ? ($('#mgr').value || undefined) : undefined,
       peerQuestions: $('#peerQuestions').checked,
       generalQuestions: $('#generalQuestions').checked,
     };
