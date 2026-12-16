@@ -9,7 +9,7 @@ const sessionToken = localStorage.getItem('dp_token') || '';
 const state = {
   owner: false, share: null, chat: null, messages: [], providers: [],
   permissionRequests: [], tasks: [], shares: [], selected: new Set(), mode: 'team',
-  lastMessageSequence: 0, pollTimer: null, busy: false,
+  lastMessageSequence: 0, pollTimer: null, busy: false, joinAttempted: false,
 };
 const guestName = shareToken
   ? (localStorage.getItem('dp_guest_name') || prompt('Proje sohbetinde görünecek adın:', 'Davetli') || 'Davetli').trim().slice(0,80)
@@ -22,7 +22,7 @@ if (shareToken && !localStorage.getItem('dp_guest_name')) {
 async function api(path, options = {}) {
   const headers = { ...(options.headers || {}) };
   if (options.body !== undefined) headers['content-type'] = 'application/json';
-  if (sessionToken && !shareToken) headers.authorization = 'Bearer ' + sessionToken;
+  if (sessionToken) headers.authorization = 'Bearer ' + sessionToken;
   const response = await fetch(path, { ...options, headers, cache: 'no-store' });
   const raw = await response.text();
   let body = {};
@@ -75,6 +75,21 @@ async function loadData() {
     state.messages = data.messages || [];
     state.permissionRequests = data.permissionRequests || [];
     state.providers = data.providers || [];
+    if (!state.joinAttempted && sessionToken && state.share.permissions.includes('ai')) {
+      state.joinAttempted = true;
+      try {
+        const joined = await api('/share/' + encodeURIComponent(shareToken) + '/join', {
+          method: 'POST',
+          body: JSON.stringify({ name: guestName }),
+        });
+        state.providers = joined.providers || state.providers;
+        $('#systemDetail').textContent = 'Hesap bağlandı · kendi Chrome AI bağlantıların da kullanılabilir';
+      } catch (joinError) {
+        // A forwarded view/chat-only link or the project owner's own account
+        // does not need collaborator membership.
+        console.info('Optional collaborator account join:', joinError.message);
+      }
+    }
     if (state.share.permissions.includes('ai')) {
       const taskData = await api('/share/' + encodeURIComponent(shareToken) + '/tasks');
       state.tasks = taskData.tasks || [];
