@@ -48,7 +48,7 @@ function post(
 function collaborationInstructions(t: Task, currentProvider: string) {
   const choices = participants(t).filter(id => id !== currentProvider);
   return [
-    t.mode === 'single' ? '' : buildTaskMessage(
+    buildTaskMessage(
       t,
       currentProvider,
       id => providerLabel(id, t),
