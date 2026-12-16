@@ -7,7 +7,7 @@ const shareToken = params.get('share') || '';
 const chatId = params.get('chat') || '';
 const sessionToken = localStorage.getItem('dp_token') || '';
 const state = {
-  owner: false, share: null, chat: null, messages: [], providers: [],
+  owner: false, share: null, chat: null, messages: [], providers: [], memberJoined: false,
   permissionRequests: [], tasks: [], shares: [], selected: new Set(), mode: 'team',
   lastMessageSequence: 0, pollTimer: null, busy: false, joinAttempted: false,
 };
@@ -74,27 +74,39 @@ async function loadData() {
     state.chat = data.chat;
     state.messages = data.messages || [];
     state.permissionRequests = data.permissionRequests || [];
-    state.providers = data.providers || [];
-    if (!state.joinAttempted && sessionToken && state.share.permissions.includes('ai')) {
-      state.joinAttempted = true;
-      try {
-        const joined = await api('/share/' + encodeURIComponent(shareToken) + '/join', {
+    state.providers = [];
+    state.memberJoined = false;
+    state.tasks = [];
+    state.permissionRequests = [];
+    if (state.share.permissions.includes('ai') && sessionToken) {
+      if (!state.joinAttempted) {
+        state.joinAttempted = true;
+        try {
+          const joined = await api('/share/' + encodeURIComponent(shareToken) + '/join', {
+            method: 'POST',
+            body: JSON.stringify({ name: guestName }),
+          });
+          state.memberJoined = !!joined.joined;
+          state.providers = joined.providers || [];
+          $('#systemDetail').textContent = 'Hesap bağlandı · kendi AI eklenti bağlantıların kullanılabilir';
+        } catch (joinError) {
+          console.info('Project collaborator join:', joinError.message);
+        }
+      } else {
+        // A signed-in member remains registered between refreshes.
+        const joinData = await api('/share/' + encodeURIComponent(shareToken) + '/join', {
           method: 'POST',
           body: JSON.stringify({ name: guestName }),
-        });
-        state.providers = joined.providers || state.providers;
-        $('#systemDetail').textContent = 'Hesap bağlandı · kendi Chrome AI bağlantıların da kullanılabilir';
-      } catch (joinError) {
-        // A forwarded view/chat-only link or the project owner's own account
-        // does not need collaborator membership.
-        console.info('Optional collaborator account join:', joinError.message);
+        }).catch(() => null);
+        state.memberJoined = !!joinData?.joined;
+        state.providers = joinData?.providers || [];
+      }
+      if (state.memberJoined) {
+        const taskData = await api('/share/' + encodeURIComponent(shareToken) + '/tasks');
+        state.tasks = taskData.tasks || [];
+        state.permissionRequests = taskData.permissionRequests || [];
       }
     }
-    if (state.share.permissions.includes('ai')) {
-      const taskData = await api('/share/' + encodeURIComponent(shareToken) + '/tasks');
-      state.tasks = taskData.tasks || [];
-      state.permissionRequests = taskData.permissionRequests || state.permissionRequests;
-    } else state.tasks = [];
   } else {
     if (!sessionToken) {
       location.replace('/');
@@ -153,7 +165,8 @@ function renderHeader() {
     }
   }
   if (!state.owner) {
-    if (!state.share.permissions.includes('ai')) $('#askAi').disabled = true;
+    if (!state.share.permissions.includes('ai') || !state.memberJoined) $('#askAi').disabled = true;
+    if (state.share.permissions.includes('ai') && !sessionToken) $('#systemDetail').textContent = 'AI bağlantısı için kendi hesabınla giriş yap';
   }
 }
 function renderProviders() {
