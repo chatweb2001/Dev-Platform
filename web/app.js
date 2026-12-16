@@ -153,6 +153,7 @@ $('#mode').addEventListener('change', () => {
   $('#mgr').classList.toggle('hide', mode !== 'manager');
   updateProviderCount();
 });
+$('#mode').dispatchEvent(new Event('change'));
 
 $('#ghBtn').onclick = async () => {
   try {
