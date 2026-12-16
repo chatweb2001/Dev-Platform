@@ -256,6 +256,7 @@ function launchSharedTask(chat: Chat, input: {
 }) {
   const task = createTask({
     chatId: chat.id, userId: chat.userId, mode: input.mode,
+    shareId: input.shareId, requesterName: input.requesterName,
     prompt: input.prompt, repo: chat.repo, providers: input.providers,
     manager: input.manager,
     historyLen: chat.messages.length, edit: input.edit || input.autoCommit,
@@ -363,8 +364,18 @@ app.post('/chats/:id/permissions/:requestId/decision', async (req, reply) => {
     return { status: 'denied' };
   }
   try {
-    const task = launchSharedTask(chat, pending);
+    const selectedChoice = pending.choices.find(item => item.id === body.choiceId)!;
+    const task = launchSharedTask(chat, {
+      ...pending,
+      prompt: pending.prompt + '\\n\\nProje sahibinin izin seçimi: ' + selectedChoice.label +
+        '. Bu seçimin kapsamına sadık kal; daha geniş yetki varsayma.',
+    });
     attachPermissionTask(pending.id, task.id);
+    addRoomMessage({
+      chatId: chat.id, senderId: 'system', senderName: 'Dev Platform',
+      senderRole: 'system',
+      content: 'İzin kararı: ' + selectedChoice.label,
+    });
     return { status: 'approved', effect: decision.effect, task: sharedTaskView(task) };
   } catch (error) {
     req.log.error(error);
