@@ -242,7 +242,7 @@ function renderTasks() {
     $('#taskList').innerHTML = '<p class="muted">Henüz AI görevi yok.</p>';
     return;
   }
-  const labels = { queued:'Sırada', running:'Çalışıyor', done:'Tamamlandı', failed:'Başarısız' };
+  const labels = { queued:'Sırada', running:'Çalışıyor', waiting_permission:'İzin bekliyor', done:'Tamamlandı', failed:'Başarısız' };
   $('#taskList').innerHTML = tasks.slice(-12).map(task => {
     const participants = (task.providers || []).map(id => {
       const provider = state.providers.find(item => item.id === id);
