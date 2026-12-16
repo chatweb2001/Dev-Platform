@@ -16,6 +16,7 @@ export interface ChatShare {
   id: string; chatId: string; ownerId: string; tokenHash: string;
   label: string; permissions: SharePermission[]; createdAt: string;
   expiresAt: string; revokedAt?: string;
+  members?: { userId: string; name: string; joinedAt: string }[];
 }
 export interface AiPermissionRequest {
   id: string; chatId: string; ownerId: string; shareId: string;
@@ -72,6 +73,7 @@ export function createChatShare(input: {
     label: (input.label ?? 'Proje davet bağlantısı').trim().slice(0, 80) || 'Proje davet bağlantısı',
     permissions, createdAt: now(),
     expiresAt: new Date(Date.now() + hours * 3600000).toISOString(),
+    members: [],
   };
   db.shares[share.id] = share;
   persist();
@@ -97,6 +99,33 @@ export function listChatShares(chatId: string, ownerId: string) {
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .map(publicShare);
 }
+export function joinChatShare(token: string, userId: string, name: string) {
+  const share = resolveChatShare(token);
+  if (!share || !share.permissions.includes('ai') || !userId || userId === share.ownerId) return null;
+  const cleanName = name.trim().slice(0, 80) || 'Katılımcı';
+  share.members ??= [];
+  let member = share.members.find(item => item.userId === userId);
+  if (!member) {
+    if (share.members.length >= 30) throw new Error('Bu davet bağlantısındaki katılımcı sınırına ulaşıldı.');
+    member = { userId, name: cleanName, joinedAt: now() };
+    share.members.push(member);
+  } else {
+    member.name = cleanName;
+  }
+  persist();
+  return { userId: member.userId, name: member.name, joinedAt: member.joinedAt };
+}
+export function listShareMembers(shareId: string) {
+  const share = db.shares[shareId];
+  if (!share || share.revokedAt || Date.parse(share.expiresAt) <= Date.now()) return [];
+  return [...(share.members ?? [])];
+}
+export function isShareMember(shareId: string, userId: string) {
+  const share = db.shares[shareId];
+  return !!share && !share.revokedAt && Date.parse(share.expiresAt) > Date.now() &&
+    (share.members ?? []).some(member => member.userId === userId);
+}
+
 export function revokeChatShare(chatId: string, ownerId: string, shareId: string) {
   const share = db.shares[shareId];
   if (!share || share.chatId !== chatId || share.ownerId !== ownerId || share.revokedAt) return false;
