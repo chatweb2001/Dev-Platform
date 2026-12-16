@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { config } from './config.js';
+import type { Mode } from './types.js';
 
 export type SharePermission = 'view' | 'chat' | 'ai';
 export type PermissionEffect = 'once' | 'always' | 'deny';
@@ -19,7 +20,8 @@ export interface ChatShare {
 export interface AiPermissionRequest {
   id: string; chatId: string; ownerId: string; shareId: string;
   requesterId: string; requesterName: string; prompt: string; providers: string[];
-  mode: 'single' | 'team'; capability: string; edit: boolean; autoCommit: boolean;
+  mode: Mode; manager?: string; subtasks?: { provider: string; prompt: string }[];
+  capability: string; edit: boolean; autoCommit: boolean;
   choices: PermissionChoice[];
   status: 'pending' | 'approved' | 'denied'; selectedChoiceId?: string;
   createdAt: string; decidedAt?: string; taskId?: string;
@@ -119,7 +121,8 @@ export function listRoomMessages(chatId: string, after = 0) {
 }
 export function createAiPermissionRequest(input: {
   chatId: string; ownerId: string; shareId: string; requesterId: string;
-  requesterName: string; prompt: string; providers: string[]; mode: 'single' | 'team';
+  requesterName: string; prompt: string; providers: string[]; mode: Mode;
+  manager?: string; subtasks?: { provider: string; prompt: string }[];
   capability: string; edit?: boolean; autoCommit?: boolean; choices?: PermissionChoice[];
 }) {
   const choices = input.choices?.length ? input.choices : DEFAULT_CHOICES;
@@ -134,7 +137,8 @@ export function createAiPermissionRequest(input: {
     id: randomUUID(), chatId: input.chatId, ownerId: input.ownerId,
     shareId: input.shareId, requesterId: input.requesterId,
     requesterName: input.requesterName.slice(0, 80), prompt: input.prompt.trim(),
-    providers: [...input.providers], mode: input.mode, capability: input.capability,
+    providers: [...input.providers], mode: input.mode, manager: input.manager,
+    subtasks: input.subtasks?.map(s => ({ ...s })), capability: input.capability,
     edit: input.edit === true, autoCommit: input.autoCommit === true,
     choices: choices.map(c => ({ ...c, label: c.label.trim() })),
     status: 'pending', createdAt: now(),
