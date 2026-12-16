@@ -393,8 +393,10 @@ app.get('/share/:token', async (req, reply) => {
     chat: { id: chat.id, title: chat.title, repo: chat.repo },
     share: { id: share.id, label: share.label, permissions: share.permissions, expiresAt: share.expiresAt },
     messages: listRoomMessages(chat.id),
-    providers: listProviders(chat.userId, share.id).filter(p => p.available).map(p => ({ id: p.id, label: p.label, kind: p.kind })),
-    permissionRequests: listSharePermissionRequests(chat.id, share.id),
+    providers: share.permissions.includes('ai')
+      ? listProviders(chat.userId, share.id).filter(p => p.available).map(p => ({ id: p.id, label: p.label, kind: p.kind }))
+      : [],
+    permissionRequests: share.permissions.includes('ai') ? listSharePermissionRequests(chat.id, share.id) : [],
   };
 });
 app.post('/share/:token/join', async (req, reply) => {
@@ -544,13 +546,19 @@ app.post('/share/:token/tasks', {
   };
   try {
     await assertSharedProjectAccess(chat, edit, autoCommit);
-    if (hasPermanentAiGrant(share.id, capability)) {
+    if (capability === 'ai.run' || hasPermanentAiGrant(share.id, capability)) {
       const task = launchSharedTask(chat, requestInput);
-      addRoomMessage({
-        chatId: chat.id, senderId: 'system', senderName: 'Dev Platform',
-        senderRole: 'system', content: 'Bu işlem için daha önce verilen kalıcı izin kullanıldı.',
+      if (capability !== 'ai.run') {
+        addRoomMessage({
+          chatId: chat.id, senderId: 'system', senderName: 'Dev Platform',
+          senderRole: 'system', content: 'Bu işlem için daha önce verilen kalıcı izin kullanıldı.',
+        });
+      }
+      return reply.code(202).send({
+        status: 'started',
+        effect: capability === 'ai.run' ? 'share-permission' : 'always',
+        task: sharedTaskView(task),
       });
-      return reply.code(202).send({ status: 'started', effect: 'always', task: sharedTaskView(task) });
     }
     const request = createAiPermissionRequest(requestInput);
     addRoomMessage({
