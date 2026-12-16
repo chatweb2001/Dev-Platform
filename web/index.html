@@ -421,6 +421,101 @@
     #repo { flex-basis:100%; }
     #login { padding:25px 20px; }
   }
+
+  /* Monochrome workspace refresh */
+  :root {
+    color-scheme: dark;
+    --bg:#090909; --bg-soft:#101010; --panel:#151515; --panel-2:#1c1c1c;
+    --panel-3:#252525; --line:rgba(255,255,255,.09); --line-strong:rgba(255,255,255,.16);
+    --text:#f4f4f4; --muted:#a0a0a0; --muted-2:#737373;
+    --accent:#d4d4d4; --accent-2:#a3a3a3; --mint:#c4c4c4; --danger:#f0a3a3;
+    --shadow:0 24px 70px rgba(0,0,0,.42); --radius:16px;
+  }
+  body { background:var(--bg); color:var(--text); }
+  a, .provider-heading strong, .agent-event-head strong, .agent-task-head strong,
+  .agent-task-head .manager-name, .provider-copy strong { color:#ededed; }
+  a:hover { color:#fff; }
+  .topbar { background:rgba(9,9,9,.94); }
+  .brand-mark, .login-mark {
+    color:#090909; background:linear-gradient(145deg,#f5f5f5,#a3a3a3);
+    box-shadow:0 8px 22px rgba(255,255,255,.08),inset 0 1px 0 rgba(255,255,255,.55);
+  }
+  .server-dot { background:#bdbdbd; box-shadow:0 0 10px rgba(255,255,255,.25); }
+  button { color:#e5e5e5; background:#171717; border-color:var(--line-strong); }
+  button:hover { border-color:#777; background:#292929; transform:translateY(-1px); }
+  button.p, .primary-btn, button.p:hover, .primary-btn:hover {
+    color:#101010; background:linear-gradient(120deg,#f0f0f0,#bdbdbd);
+    border-color:transparent; box-shadow:0 7px 20px rgba(255,255,255,.08);
+  }
+  #outBtn { color:#e3b2b2; } #ghBtn { color:#e5e5e5; border-color:var(--line-strong); }
+  #extBtn, #ideBtn, #apiBtn { color:#e5e5e5; }
+  #login { background:#141414; border-color:var(--line-strong); }
+  #app.workspace { grid-template-columns:220px minmax(0,1fr); }
+  .sidebar { background:#0e0e0e; padding:18px 13px 14px; }
+  #newChat { color:#f4f4f4; border-color:#555; background:#1b1b1b; min-height:40px; margin-bottom:20px; }
+  #newChat .plus { color:#111; background:#ddd; }
+  .chat { color:#aaa; min-height:38px; }
+  .chat.on { color:#fff; background:#242424; border-color:#454545; }
+  .chat:hover { color:#fff; background:#1c1c1c; }
+  .panel-head { padding:17px 26px 13px; }
+  .local-chip { color:#d0d0d0; }
+  .local-chip svg { color:#d0d0d0; }
+  #msgs { padding-top:22px; padding-bottom:22px; }
+  .m { color:#e5e5e5; background:#1b1b1b; box-shadow:none; }
+  .m.user { color:#fff; border-color:#555; background:#303030; }
+  .task, .agent-task, .agent-event { background:#151515; }
+  .agent-event[data-role="manager"], .agent-event[data-role="agent"],
+  .agent-event[data-kind="question"], .agent-event[data-kind="answer"] { border-left-color:#858585; background:#1a1a1a; }
+  .agent-pill { background:#303030; color:#ddd; }
+  .empty-orb { color:#eee; border-color:#555; background:#222; box-shadow:none; }
+  .empty-state h2 { color:#f4f4f4; }
+  form#send { padding:12px 22px 15px; background:#0e0e0e; }
+  .composer { gap:9px; max-width:1120px; }
+  .form-row { gap:7px; }
+  .field, input, select, textarea { color:#eee; border-color:#393939; background:#181818; border-radius:9px; }
+  input:focus, select:focus, textarea:focus { border-color:#888; background:#1d1d1d; box-shadow:0 0 0 3px rgba(255,255,255,.06); }
+  #mode { min-width:158px; flex:0 0 auto; }
+  #repo { flex:1 1 190px; } #topic { flex:0 1 140px; } #files { flex:1 1 170px; }
+  .provider-heading { color:#eee; font-size:11px; }
+  .provider-heading span { color:#888; }
+  #provs { grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; }
+  .provider-shell { gap:2px; }
+  .provider-card {
+    min-height:46px; padding:6px 8px; grid-template-columns:14px minmax(0,1fr);
+    column-gap:7px; row-gap:1px; border-radius:9px; background:#151515;
+  }
+  .provider-card:hover { border-color:#777; background:#202020; transform:none; }
+  .provider-card:has(input:checked) { border-color:#aaa; background:#292929; box-shadow:inset 0 0 0 1px rgba(255,255,255,.06); }
+  .provider-card input { accent-color:#eee; }
+  .provider-copy strong { font-size:10px; } .provider-copy small { font-size:9px; }
+  .provider-state { color:#ddd; font-size:9px; } .provider-state.offline { color:#999; }
+  .provider-site { font-size:9px; }
+  .provider-remove { color:#d6aaaa; }
+  .composer-options, .collaboration-options { gap:9px 14px; }
+  .check-label { color:#bcbcbc; font-size:10px; }
+  .check-label input { accent-color:#ddd; }
+  #mgr { width:200px; }
+  .collaboration-hint { color:#777; font-size:9px; }
+  #prompt { min-height:78px; max-height:220px; padding:11px 13px; border-radius:11px; background:#171717; }
+  .composer-footer { gap:8px; } .composer-hint { color:#777; font-size:9px; }
+  #send button.p { min-width:106px; padding:9px 14px; }
+  dialog { background:#171717; border-color:#444; }
+  #apiAccountForm input, #apiAccountForm select { background:#101010; }
+  button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline-color:#ddd; }
+  @media (max-width:1100px) {
+    #app.workspace { grid-template-columns:200px minmax(0,1fr); }
+    #provs { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  }
+  @media (max-width:760px) {
+    #app.workspace { grid-template-columns:1fr; }
+    #provs { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    form#send { padding:12px; }
+    .panel-head { padding:14px 16px; }
+  }
+  @media (max-width:430px) {
+    #provs { grid-template-columns:1fr; }
+  }
+
 </style>
 </head>
 <body>
@@ -493,7 +588,7 @@
 
     <form id="send">
       <div class="composer">
-        <div class="form-row">
+        <div class="form-row composer-fields">
           <select id="mode" aria-label="Çalışma modu">
             <option value="single">Tekli çalışma</option>
             <option value="team">Birlikte çalış (aynı görev)</option>
@@ -506,8 +601,8 @@
         </div>
 
         <div class="provider-heading">
-          <div>Yapay zekâ sağlayıcıları <span>· aynı görevde en fazla 16 AI seçebilirsin</span></div>
-          <span>Web bağlantısı, API ve eklenti sağlayıcıları</span>
+          <div>Yapay zekâlar <span id="providerCount">· seçim bekleniyor</span></div>
+          <span>En fazla 16 AI</span>
         </div>
         <div class="form-row" id="provs" aria-label="Yapay zekâ sağlayıcıları"></div>
 
