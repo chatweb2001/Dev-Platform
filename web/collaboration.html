@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#090909">
+<title>Dev Platform — Proje Sohbeti</title>
+<link rel="stylesheet" href="/collaboration.css">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="global-nav">
+    <a class="brand" href="/" aria-label="Dev Platform ana sayfa">
+      <span class="brand-mark">◇</span><strong>Dev Platform</strong>
+    </a>
+    <nav>
+      <a href="/">⌂ <span>Dashboard</span></a>
+      <a href="/">▤ <span>Projeler</span></a>
+      <a href="/">♧ <span>Yapay Zekâlar</span></a>
+      <a class="active" href="/collaboration">▢ <span>Sohbet</span></a>
+      <a href="/">◉ <span>GitHub</span></a>
+      <a href="/">⚙ <span>Ayarlar</span></a>
+    </nav>
+    <div class="system-card"><i></i><strong id="systemStatus">Sistem kontrol ediliyor</strong><small id="systemDetail">Bağlantılar denetleniyor</small></div>
+  </aside>
+
+  <main class="workspace">
+    <header class="topbar">
+      <div class="project-tab"><a href="/" title="Ana sayfa">⌂</a><strong id="topProjectTitle">Proje Sohbeti</strong></div>
+      <div class="topbar-right"><span id="identity">Katılımcı</span><span class="avatar" id="avatar">K</span></div>
+    </header>
+
+    <section class="project-overview">
+      <article class="project-card">
+        <div class="github-mark">◉</div>
+        <div class="project-meta"><h1 id="projectTitle">Proje yükleniyor…</h1><a id="repoLink" href="#" target="_blank" rel="noopener noreferrer">GitHub deposu</a><small id="projectBranch">Özel proje sohbeti</small></div>
+        <span class="role-chip" id="roleChip">Katılımcı</span>
+      </article>
+      <article class="mode-card">
+        <h2>Çalışma Modu</h2>
+        <div class="mode-options">
+          <button type="button" data-mode="single" class="mode-choice">♙ <span>Single</span></button>
+          <button type="button" data-mode="team" class="mode-choice selected">♟ <span>Team</span></button>
+          <button type="button" data-mode="split" class="mode-choice" disabled title="Paylaşılan sohbette tekli ve takım modları kullanılabilir">⊞ <span>Split</span></button>
+          <button type="button" data-mode="manager" class="mode-choice" disabled title="Yönetici modu proje sahibinin ana çalışma alanından kullanılabilir">♛ <span>Manager</span></button>
+        </div>
+      </article>
+    </section>
+
+    <section class="collab-layout">
+      <aside class="control-column">
+        <section class="panel ai-panel">
+          <div class="panel-heading"><span class="heading-icon">✦</span><h2>Yapay Zekâ Seçimi</h2><small id="providerCount">0 bağlı</small></div>
+          <div id="providerList" class="provider-list"><p class="muted">AI bağlantıları yükleniyor…</p></div>
+          <div class="ai-request">
+            <label for="aiPrompt">AI'ya görev / soru gönder</label>
+            <textarea id="aiPrompt" rows="4" placeholder="Proje hakkında soru sor veya görev ver…"></textarea>
+            <label class="mini-check"><input type="checkbox" id="editProject"> Proje dosyalarında değişiklik istiyorum</label>
+            <label class="mini-check"><input type="checkbox" id="autoCommit"> GitHub'a commit gönderilmesini istiyorum</label>
+            <button id="askAi" class="primary-button" type="button">➤ <span>AI'ya Gönder</span></button>
+            <small id="aiStatus" class="muted" aria-live="polite"></small>
+          </div>
+        </section>
+
+        <section class="panel share-panel owner-only">
+          <div class="panel-heading"><span class="heading-icon">↗</span><h2>Proje Sohbeti</h2></div>
+          <p class="muted">Özel bağlantı oluştur. Bağlantıyı alan kişiler yalnızca seçtiğin izinlere erişir.</p>
+          <label class="mini-check"><input type="checkbox" id="shareView" checked disabled> Sohbeti görüntüleme</label>
+          <label class="mini-check"><input type="checkbox" id="shareChat" checked> Mesaj yazma ve okuma</label>
+          <label class="mini-check"><input type="checkbox" id="shareAi" checked> AI'lara soru / görev gönderme</label>
+          <label class="field-label" for="shareExpiry">Bağlantı süresi</label>
+          <select id="shareExpiry"><option value="24">24 saat</option><option value="168" selected>7 gün</option><option value="720">30 gün</option></select>
+          <button id="createShare" type="button" class="secondary-button">Bağlantı oluştur</button>
+          <div id="shareResult" class="share-result"></div>
+          <div id="shareList" class="share-list"></div>
+        </section>
+
+        <section class="panel permission-panel owner-only">
+          <div class="panel-heading"><span class="heading-icon">◇</span><h2>Canlı İzin İstekleri</h2><small id="pendingCount">0</small></div>
+          <div id="permissionList"><p class="muted">Bekleyen izin isteği yok.</p></div>
+        </section>
+      </aside>
+
+      <section class="panel chat-panel">
+        <header class="chat-header">
+          <div class="chat-tabs"><strong class="active-tab">♟　Takım Sohbeti</strong><div id="participantTabs"></div></div>
+          <span class="live-pill"><i></i> Canlı</span>
+        </header>
+        <div id="chatMessages" class="chat-messages" aria-live="polite"><p class="muted">Sohbet yükleniyor…</p></div>
+        <section class="task-feed">
+          <div class="task-feed-heading"><strong>Görevler ve AI yanıtları</strong><small id="taskCount">0 görev</small></div>
+          <div id="taskList"><p class="muted">Henüz AI görevi yok.</p></div>
+        </section>
+        <form id="chatForm" class="chat-composer">
+          <textarea id="chatInput" rows="2" placeholder="Mesajınızı yazın…" aria-label="Sohbet mesajı"></textarea>
+          <button type="submit" aria-label="Mesaj gönder">➤</button>
+        </form>
+        <small id="chatStatus" class="chat-status" role="status"></small>
+      </section>
+    </section>
+  </main>
+</div>
+<script src="/collaboration.js"></script>
+</body>
+</html>
