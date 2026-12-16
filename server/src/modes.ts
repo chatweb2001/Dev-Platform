@@ -4,7 +4,7 @@ import { FILE_PROTOCOL } from './changes.js';
 import { config } from './config.js';
 import { buildTaskMessage } from './task-message.js';
 import { getProvider } from './providers.js';
-import { addRoomMessage, createAiPermissionRequest } from './collaboration.js';
+import { addRoomMessage, attachPermissionTask, createAiPermissionRequest, hasPermanentAiGrant } from './collaboration.js';
 import { addTaskEvent, saveTask } from './store.js';
 import type { ChatMsg, SubTask, Task, TaskEventScope, TaskSpeakerRole } from './types.js';
 
@@ -32,7 +32,7 @@ function post(
   options: { recipientId?: string; scope?: TaskEventScope; role?: TaskSpeakerRole } = {},
 ) {
   const recipientId = options.recipientId;
-  return addTaskEvent(t, {
+  const event = addTaskEvent(t, {
     kind,
     senderId,
     senderLabel: senderId === 'system' ? 'Dev Platform' : providerLabel(senderId, t),
@@ -44,6 +44,18 @@ function post(
     scope: options.scope ?? 'task',
     content: content.slice(0, 12000),
   });
+  if (kind === 'message' || kind === 'question' || kind === 'answer') {
+    const recipient = recipientId ? ' → ' + providerLabel(recipientId, t) : '';
+    addRoomMessage({
+      chatId: t.chatId,
+      senderId,
+      senderName: event.senderLabel,
+      senderRole: 'ai',
+      content: (kind === 'question' ? 'Soru' : kind === 'answer' ? 'Yanıt' : 'Mesaj') +
+        recipient + '\\n' + content.slice(0, 10000),
+    });
+  }
+  return event;
 }
 
 function collaborationInstructions(t: Task, currentProvider: string) {
@@ -112,8 +124,12 @@ function extractPeerQuestions(text: string) {
 function cleanPeerTags(text: string) {
   return text.replace(peerTag, '').replace(/\n{3,}/g, '\n\n').trim();
 }
+function cleanOwnerPermission(text: string) {
+  return text.replace(/\\[\\[ASK_OWNER\\]\\][\\s\\S]*?\\[\\[\\/ASK_OWNER\\]\\]/g, '').trim();
+}
+
 function extractOwnerPermission(text: string) {
-  const match = text.match(/\\[\\[ASK_OWNER\\]\\]([\\s\\S]*?)\\[\\[\\/ASK_OWNER\\]\\]/);
+  const match = text.match(/\[\[ASK_OWNER\]\]([\s\S]*?)\[\[\/ASK_OWNER\]\]/);
   if (!match) return null;
   let value: any;
   try { value = JSON.parse(match[1].trim()); }
@@ -132,7 +148,7 @@ function extractOwnerPermission(text: string) {
     label: typeof choice?.label === 'string' ? choice.label : '',
     effect: choice?.effect,
   }));
-  if (choices.some((choice: any) => !choice.label.trim() || choice.label.length > 80 ||
+  if (choices.some((choice: any) => !choice.label.trim() || choice.label.length > 240 ||
       !['once', 'always', 'deny'].includes(choice.effect)) ||
       new Set(choices.map((choice: any) => choice.id)).size !== choices.length) {
     throw new Error('AI ASK_OWNER seçeneklerinin kimliği, görünen metni ve etkisi geçersiz.');
@@ -156,11 +172,26 @@ async function askCollaboratively(
   if (t.shareId) {
     const ownerRequest = extractOwnerPermission(result);
     if (ownerRequest) {
+      const alreadyApproved = t.approvedCapabilities?.includes(ownerRequest.capability) ||
+        hasPermanentAiGrant(t.shareId, ownerRequest.capability);
+      const approvedTask = ownerRequest.task || prompt || t.prompt;
+      if (alreadyApproved) {
+        const continued = await askRaw(t, provider, [
+          'Proje sahibi bu işlem türüne bu proje/davet kapsamı için izin verdi.',
+          'İzin sorusu: ' + ownerRequest.question,
+          'Onaylanmış görev: ' + approvedTask,
+          'Bu onay yalnızca ' + ownerRequest.capability + ' işlem türünü kapsar.',
+          'ASK_OWNER bloğu üretme. Yetki kapsamını genişletmeden onaylanan işi gerçekleştir ve sonucu bildir.',
+        ].join('\\n\\n'), history);
+        result = cleanOwnerPermission(continued);
+        post(t, 'message', provider, result || 'Onaylanan işlem tamamlandı.');
+        return result;
+      }
       const requesterName = providerLabel(provider, t);
       const request = createAiPermissionRequest({
         chatId: t.chatId, ownerId: t.userId, shareId: t.shareId,
         requesterId: provider, requesterName,
-        prompt: ownerRequest.task || prompt || t.prompt,
+        prompt: approvedTask,
         question: ownerRequest.question,
         providers: participants(t), mode: t.mode,
         manager: t.manager,
@@ -170,10 +201,7 @@ async function askCollaboratively(
         autoCommit: ownerRequest.capability === 'github.commit',
         choices: ownerRequest.choices,
       });
-      addRoomMessage({
-        chatId: t.chatId, senderId: provider, senderName: requesterName,
-        senderRole: 'ai', content: ownerRequest.question,
-      });
+      attachPermissionTask(request.id, t.id);
       post(t, 'question', provider, ownerRequest.question, { role: roleOf(provider, t) });
       post(t, 'status', provider, 'Proje sahibinden izin yanıtı bekleniyor.');
       return 'Proje sahibine izin isteği gönderildi: ' + ownerRequest.question +
