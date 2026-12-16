@@ -3,7 +3,10 @@
 const SITES = { chatgpt: 'https://chatgpt.com/', claude: 'https://claude.ai/new', gemini: 'https://gemini.google.com/app', deepseek: 'https://chat.deepseek.com/' };
 const HOSTS = { chatgpt: 'chatgpt.com', claude: 'claude.ai', gemini: 'gemini.google.com', deepseek: 'chat.deepseek.com' };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-let busy = false;
+const MAX_PARALLEL_SITES = 4;
+const inFlightSites = new Set();
+let pollRunning = false;
+let pollAgain = false;
 
 chrome.alarms.create('poll', { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener(alarm => {
@@ -51,18 +54,53 @@ async function heartbeat() {
 }
 
 async function poll() {
-  if (busy) return;
-  busy = true;
+  if (pollRunning) {
+    pollAgain = true;
+    return;
+  }
+  pollRunning = true;
   try {
-    const { server, token, sites } = await cfg();
-    if (!server || !token) return;
-    for (let i = 0; i < 50; i++) {
-      const r = await api('/bridge/pull?sites=' + sites.join(','));
-      if (r.status !== 200) break;
-      await handle(await r.json());
+    do {
+      pollAgain = false;
+      const { server, token, sites } = await cfg();
+      if (!server || !token) break;
+
+      // Different AI sites use different tabs and can work simultaneously.
+      // Never claim two jobs for one site: that would overwrite its composer.
+      while (inFlightSites.size < MAX_PARALLEL_SITES) {
+        const availableSites = sites.filter(site => SITES[site] && !inFlightSites.has(site));
+        if (!availableSites.length) break;
+
+        const r = await api('/bridge/pull?sites=' + encodeURIComponent(availableSites.join(',')));
+        if (r.status !== 200) break;
+        const job = await r.json();
+        if (!availableSites.includes(job.site) || inFlightSites.has(job.site)) {
+          console.warn('poll received a job for a busy or unconfigured site', job.site);
+          break;
+        }
+
+        inFlightSites.add(job.site);
+        // Do not await the AI answer here. Keep pulling other sites while this
+        // tab is generating, then request more work immediately on completion.
+        void handle(job).catch(error => {
+          console.warn('bridge job delivery', error);
+          badge('!');
+        }).finally(() => {
+          inFlightSites.delete(job.site);
+          void poll();
+        });
+      }
+    } while (pollAgain);
+  } catch (e) {
+    console.warn('poll', e);
+    badge('!');
+  } finally {
+    pollRunning = false;
+    if (pollAgain) {
+      pollAgain = false;
+      void poll();
     }
-  } catch (e) { console.warn('poll', e); }
-  finally { busy = false; }
+  }
 }
 
 async function handle(job) {
@@ -70,8 +108,23 @@ async function handle(job) {
   try {
     const tab = await getTab(job.site);
     body = { id: job.id, text: await askTab(tab.id, job) };
-  } catch (e) { body = { id: job.id, error: String(e.message || e) }; }
-  await api('/bridge/push', { method: 'POST', body: JSON.stringify(body) });
+  } catch (e) {
+    body = { id: job.id, error: String(e.message || e) };
+  }
+
+  // Retry the acknowledgement if the server or network briefly fails. The
+  // server accepts repeated pushes for a recently completed job idempotently.
+  let lastError;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await api('/bridge/push', { method: 'POST', body: JSON.stringify(body) });
+      return;
+    } catch (error) {
+      lastError = error;
+      await sleep(500 * (2 ** attempt));
+    }
+  }
+  throw lastError || new Error('AI yanıtı sunucuya iletilemedi.');
 }
 
 async function getTab(site) {

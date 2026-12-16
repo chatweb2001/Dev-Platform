@@ -31,25 +31,53 @@ const $ = s => (s ? document.querySelector(s) : null);
 const lastReply = () => { const all = cfg.reply ? document.querySelectorAll(cfg.reply) : []; return all[all.length - 1]; };
 const replyCount = () => (cfg.reply ? document.querySelectorAll(cfg.reply).length : 0);
 
+function readInput(el) {
+  if (!el || !el.isConnected) return '';
+  if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') return el.value ?? '';
+  return el.innerText ?? el.textContent ?? '';
+}
+
+const normalizeText = value => String(value ?? '')
+  .replace(/\u00a0/g, ' ')
+  .replace(/\r\n/g, '\n')
+  .trim();
+
 function setInput(el, text) {
   el.focus();
   if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
-    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set;
+    const prototype = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
+    if (!setter) throw new Error('Mesaj kutusuna yazılamadı: metin alanı desteklenmiyor.');
     setter.call(el, text);
-    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
   } else {
-    document.execCommand('selectAll', false);
-    document.execCommand('insertText', false, text);
+    const selected = document.execCommand('selectAll', false);
+    const inserted = document.execCommand('insertText', false, text);
+    if (!selected || !inserted) {
+      throw new Error('Mesaj kutusuna yazılamadı. AI sitesinin mesaj editörü değişmiş olabilir.');
+    }
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
   }
 }
 
 async function submit(input) {
   for (let i = 0; i < 20; i++) {
     const btn = $(cfg.send);
-    if (btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') { btn.click(); return; }
+    if (btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') {
+      btn.click();
+      return 'button';
+    }
     await sleep(250);
   }
-  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+  input.focus();
+  input.dispatchEvent(new KeyboardEvent('keydown', {
+    key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true,
+  }));
+  input.dispatchEvent(new KeyboardEvent('keyup', {
+    key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true,
+  }));
+  return 'enter';
 }
 
 async function ask(prompt) {
@@ -62,23 +90,50 @@ async function ask(prompt) {
   const beforeCount = replyCount();
   const beforeText = lastReply()?.innerText ?? '';
   setInput(input, prompt);
-  await sleep(300);
+  await sleep(350);
+
+  // Verify the exact prompt reached the site's real composer before clicking Send.
+  if (normalizeText(readInput(input)) !== normalizeText(prompt)) {
+    throw new Error('Mesaj AI sitesinin kutusuna eksiksiz yazılamadı; gönderilmedi. Sayfayı yenileyip tekrar dene.');
+  }
+
   await submit(input);
 
-  // Yeni yanıtın gerçekten başladığını doğrula. Başlamadıysa eski cevabı döndürme.
-  const startedAt = Date.now();
+  // A click is not proof of delivery. Confirm the composer accepted the prompt
+  // (cleared/changed) or an actual new assistant response appeared.
+  const confirmDeadline = Date.now() + 15000;
   let responseStarted = false;
-  while (Date.now() - startedAt < 60000) {
-    await sleep(500);
+  let submissionConfirmed = false;
+  while (Date.now() < confirmDeadline) {
+    await sleep(400);
     const current = (lastReply()?.innerText ?? '').trim();
     const isNewReply = replyCount() > beforeCount || current !== beforeText;
     if (isNewReply && current) {
       responseStarted = true;
+      submissionConfirmed = true;
+      break;
+    }
+
+    const remaining = readInput(input);
+    if (!input.isConnected || normalizeText(remaining) === '') {
+      submissionConfirmed = true;
       break;
     }
   }
+  if (!submissionConfirmed) {
+    throw new Error('Gönderme doğrulanmadı: mesaj hâlâ AI kutusunda duruyor. Mesaj gönderilmedi; tekrar denemeden önce kutuyu kontrol et.');
+  }
+
+  // The message is confirmed as submitted; now wait for the new answer to start.
+  const responseDeadline = Date.now() + 60000;
+  while (!responseStarted && Date.now() < responseDeadline) {
+    await sleep(500);
+    const current = (lastReply()?.innerText ?? '').trim();
+    const isNewReply = replyCount() > beforeCount || current !== beforeText;
+    if (isNewReply && current) responseStarted = true;
+  }
   if (!responseStarted) {
-    throw new Error('AI yanıtı 60 saniye içinde başlamadı. Oturumunu ve mesaj kutusunu kontrol et.');
+    throw new Error('Mesaj gönderildi ancak AI 60 saniye içinde yanıt başlatmadı. Oturumunu ve AI sitesini kontrol et.');
   }
 
   // Yanıt metni durulmadan sunucuya gönderilmez. DeepSeek için stop düğmesi

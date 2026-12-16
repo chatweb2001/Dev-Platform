@@ -40,6 +40,7 @@ export interface Task {
   subtasks: SubTask[]; status: Status; result?: string; error?: string;
   changes?: Change[]; commit?: string; readOnly?: boolean; viewLinks?: string[];
   events?: TaskEvent[];
+  clientRequestId?: string;
   createdAt: string; updatedAt: string;
 }
 export interface Ctx { repo?: string; topic?: string; userId?: string }

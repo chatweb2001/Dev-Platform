@@ -182,10 +182,11 @@ async function askCollaboratively(
 
 async function runSub(t: Task, s: SubTask, history: ChatMsg[]) {
   s.status = 'running'; saveTask(t);
-  post(t, 'status', s.provider, 'Görev başladı.');
+  post(t, 'status', s.provider, 'Görev kuyruğa alındı; mesaj AI hesabına iletiliyor.');
   try {
     s.result = await askCollaboratively(t, s.provider, s.prompt, history);
     s.status = 'done';
+    post(t, 'status', s.provider, 'AI yanıtı Dev Platform tarafından alındı.');
     post(t, 'status', s.provider, 'Görev tamamlandı.');
   } catch (e) {
     s.status = 'failed';

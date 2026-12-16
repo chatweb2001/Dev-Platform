@@ -8,14 +8,35 @@ import { addMessage, addTaskEvent, allTasks, getChat, getTask, saveTask } from '
 import type { Task } from './types.js';
 
 const q: string[] = [];
+const queued = new Set<string>();
+const running = new Set<string>();
 let active = 0;
 
-export function enqueue(id: string) { q.push(id); pump(); }
+export function enqueue(id: string) {
+  if (queued.has(id) || running.has(id)) return;
+  queued.add(id);
+  q.push(id);
+  pump();
+}
 function pump() {
   while (active < config.concurrency && q.length) {
     const id = q.shift()!;
+    queued.delete(id);
+    if (running.has(id)) continue;
+    running.add(id);
     active++;
-    runTask(id).finally(() => { active--; pump(); });
+    runTask(id).catch(error => {
+      const task = getTask(id);
+      if (task) {
+        task.status = 'failed';
+        task.error = (error as Error).message || 'Beklenmeyen görev kuyruğu hatası.';
+        saveTask(task);
+      }
+    }).finally(() => {
+      running.delete(id);
+      active--;
+      pump();
+    });
   }
 }
 

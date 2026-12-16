@@ -1,6 +1,7 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let token = localStorage.getItem('dp_token') || '', chatId = null, timer = null, githubConnected = false, deepLinkScrolled = false;
+let sending = false, pendingSubmission = null;
 
 async function api(path, opt = {}) {
   const headers = { ...(opt.headers || {}), ...(token ? { authorization: 'Bearer ' + token } : {}) };
@@ -306,13 +307,23 @@ async function renderChat() {
 
 $('#send').onsubmit = async e => {
   e.preventDefault();
+  if (sending) return;
+
+  sending = true;
+  const sendButton = $('#send button[type="submit"]');
+  const promptInput = $('#prompt');
+  const originalButtonHtml = sendButton.innerHTML;
+  sendButton.disabled = true;
+  promptInput.disabled = true;
+  sendButton.textContent = 'Gönderiliyor…';
   $('#err').textContent = '';
+
   try {
     const mode = $('#mode').value;
-    const text = $('#prompt').value.trim();
+    const text = promptInput.value.trim();
     if (!text) {
       $('#err').textContent = 'Önce göndermek istediğin görevi yaz.';
-      $('#prompt').focus();
+      promptInput.focus();
       return;
     }
 
@@ -371,11 +382,41 @@ $('#send').onsubmit = async e => {
     }
 
     if (!chatId) await $('#newChat').onclick();
-    await api(`/chats/${chatId}/tasks`, { method: 'POST', body: JSON.stringify(body) });
-    $('#prompt').value = '';
-    renderChat();
+
+    // Keep the same id after ambiguous network errors, so retrying cannot
+    // create a second task when the server accepted the first request.
+    const signature = JSON.stringify(body);
+    if (!pendingSubmission || pendingSubmission.signature !== signature) {
+      pendingSubmission = {
+        id: globalThis.crypto?.randomUUID?.() ??
+          'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+            const random = Math.random() * 16 | 0;
+            return (c === 'x' ? random : (random & 0x3 | 0x8)).toString(16);
+          }),
+        signature,
+      };
+    }
+    body.clientRequestId = pendingSubmission.id;
+
+    const acceptedTask = await api('/chats/' + chatId + '/tasks', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+    pendingSubmission = null;
+    promptInput.value = '';
+    $('#err').textContent = 'Görev sunucuya alındı · ' + acceptedTask.id.slice(0, 8) + ' · AI hesaplarına dağıtılıyor.';
+    try {
+      await renderChat();
+    } catch (renderError) {
+      $('#err').textContent = 'Görev sunucuya alındı (' + acceptedTask.id.slice(0, 8) + '), ancak sohbet görünümü yenilenemedi. Sayfayı yenile.';
+    }
   } catch (er) {
-    $('#err').textContent = er.message;
+    $('#err').textContent = 'Gönderim onaylanamadı: ' + er.message + ' Mesaj kutusu korundu; aynı metni tekrar gönderdiğinde çift görev oluşturulmaz.';
+  } finally {
+    sending = false;
+    sendButton.disabled = false;
+    sendButton.innerHTML = originalButtonHtml;
+    promptInput.disabled = false;
   }
 };
 init().catch(e => { $('#loginErr').textContent = e.message; });

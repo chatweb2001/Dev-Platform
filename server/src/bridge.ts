@@ -30,7 +30,9 @@ interface Job {
 }
 
 const jobs = new Map<string, Job>();
+const completedJobs = new Map<string, { userId: string; instanceId: string; expiresAt: number }>();
 const instances = new Map<string, BridgeInstance>();
+const COMPLETED_RETRY_MS = 2 * 60 * 1000;
 const instanceKey = (userId: string, instanceId: string) => `${userId}:${instanceId}`;
 const ONLINE_MS = 90000;
 
@@ -96,9 +98,22 @@ export function submitBridge(userId: string, site: string, prompt: string, ctx: 
 export function pullBridge(userId: string, instanceId: string, sites: string[]) {
   const allowedSites = sites.filter(isBridgeSite);
   const now = Date.now();
+
+  // One AI tab can process only one prompt at a time. Do not lease another
+  // prompt for the same site/profile until its current prompt is completed or
+  // its lease expires. Different sites can still be delivered concurrently.
+  const busySites = new Set<BridgeSite>();
+  for (const job of jobs.values()) {
+    if (job.userId === userId && job.instanceId === instanceId &&
+        job.claimed && now - job.claimedAt <= config.bridgeLeaseMs) {
+      busySites.add(job.site);
+    }
+  }
+
   for (const job of jobs.values()) {
     if ((!job.claimed || now - job.claimedAt > config.bridgeLeaseMs) &&
-        job.userId === userId && job.instanceId === instanceId && allowedSites.includes(job.site)) {
+        job.userId === userId && job.instanceId === instanceId &&
+        allowedSites.includes(job.site) && !busySites.has(job.site)) {
       job.claimed = true;
       job.claimedAt = now;
       return {
@@ -114,13 +129,28 @@ export function pullBridge(userId: string, instanceId: string, sites: string[]) 
 }
 
 export function pushBridge(userId: string, instanceId: string, id: string, text: string, error?: string): boolean {
+  const now = Date.now();
+  for (const [completedId, completed] of completedJobs) {
+    if (completed.expiresAt <= now) completedJobs.delete(completedId);
+  }
   const job = jobs.get(id);
-  if (!job || job.userId !== userId || job.instanceId !== instanceId || !job.claimed) return false;
+  if (!job) {
+    // A retry after a successful push is harmless (for example, if the
+    // network dropped the first HTTP response after the server accepted it).
+    const completed = completedJobs.get(id);
+    if (completed && completed.expiresAt > Date.now()) {
+      return completed.userId === userId && completed.instanceId === instanceId;
+    }
+    completedJobs.delete(id);
+    return false;
+  }
+  if (job.userId !== userId || job.instanceId !== instanceId || !job.claimed) return false;
   if (typeof text !== 'string' || text.length > 100000) return false;
   if (error !== undefined && (typeof error !== 'string' || error.length > 2000)) return false;
 
   clearTimeout(job.timer);
   jobs.delete(id);
+  completedJobs.set(id, { userId, instanceId, expiresAt: Date.now() + COMPLETED_RETRY_MS });
   if (error) job.reject(new Error(error));
   else if (text.trim()) job.resolve(text);
   else job.reject(new Error('Chrome eklentisi boş yanıt döndürdü'));
@@ -133,6 +163,7 @@ export function closeBridge() {
     job.reject(new Error('Dev Platform sunucusu kapatılıyor; görevi yeniden gönderin.'));
   }
   jobs.clear();
+  completedJobs.clear();
   instances.clear();
 }
 
