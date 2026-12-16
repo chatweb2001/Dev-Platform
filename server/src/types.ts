@@ -30,7 +30,7 @@ export interface TaskEvent {
 export interface Change { path: string; action: 'write' | 'delete'; content: string }
 export interface Task {
   id: string; chatId: string; userId: string; mode: Mode;
-  shareId?: string; requesterName?: string;
+  shareId?: string; requesterName?: string; approvedCapabilities?: string[];
   repo?: string; branch?: string; topic?: string; prompt: string;
   providers: string[]; manager?: string; historyLen: number;
   files?: string[];
