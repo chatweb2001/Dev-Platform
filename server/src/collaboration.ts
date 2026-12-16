@@ -19,7 +19,7 @@ export interface ChatShare {
 }
 export interface AiPermissionRequest {
   id: string; chatId: string; ownerId: string; shareId: string;
-  requesterId: string; requesterName: string; prompt: string; providers: string[];
+  requesterId: string; requesterName: string; prompt: string; question: string; providers: string[];
   mode: Mode; manager?: string; subtasks?: { provider: string; prompt: string }[];
   capability: string; edit: boolean; autoCommit: boolean;
   choices: PermissionChoice[];
@@ -121,22 +121,23 @@ export function listRoomMessages(chatId: string, after = 0) {
 }
 export function createAiPermissionRequest(input: {
   chatId: string; ownerId: string; shareId: string; requesterId: string;
-  requesterName: string; prompt: string; providers: string[]; mode: Mode;
+  requesterName: string; prompt: string; question?: string; providers: string[]; mode: Mode;
   manager?: string; subtasks?: { provider: string; prompt: string }[];
   capability: string; edit?: boolean; autoCommit?: boolean; choices?: PermissionChoice[];
 }) {
   const choices = input.choices?.length ? input.choices : DEFAULT_CHOICES;
-  if (choices.length < 2 || choices.length > 6 ||
+  if (choices.length < 1 || choices.length > 12 ||
       new Set(choices.map(c => c.id)).size !== choices.length ||
       choices.some(c => !/^[a-z0-9_-]{1,32}$/.test(c.id) ||
         typeof c.label !== 'string' || !c.label.trim() || c.label.length > 80 ||
         !(['once', 'always', 'deny'] as string[]).includes(c.effect))) {
-    throw new Error('İzin seçenekleri geçersiz. 2-6 adet benzersiz seçenek gerekli.');
+    throw new Error('İzin seçenekleri geçersiz. 1-12 adet benzersiz seçenek gerekli.');
   }
   const request: AiPermissionRequest = {
     id: randomUUID(), chatId: input.chatId, ownerId: input.ownerId,
     shareId: input.shareId, requesterId: input.requesterId,
     requesterName: input.requesterName.slice(0, 80), prompt: input.prompt.trim(),
+    question: (input.question ?? input.prompt).trim().slice(0, 4000),
     providers: [...input.providers], mode: input.mode, manager: input.manager,
     subtasks: input.subtasks?.map(s => ({ ...s })), capability: input.capability,
     edit: input.edit === true, autoCommit: input.autoCommit === true,
