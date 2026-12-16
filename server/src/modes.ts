@@ -128,7 +128,7 @@ function cleanOwnerPermission(text: string) {
   return text.replace(/\[\[ASK_OWNER\]\][\s\S]*?\[\[\/ASK_OWNER\]\]/g, '').trim();
 }
 
-function extractOwnerPermission(text: string) {
+export function extractOwnerPermission(text: string) {
   const match = text.match(/\[\[ASK_OWNER\]\]([\s\S]*?)\[\[\/ASK_OWNER\]\]/);
   if (!match) return null;
   let value: any;
