@@ -143,8 +143,16 @@ function renderHeader() {
   $('.ai-request').classList.toggle('hide', !(state.owner || state.share?.permissions.includes('ai')));
   $('#chatInput').disabled = !state.owner && !state.share?.permissions.includes('chat');
   $('#chatForm button').disabled = $('#chatInput').disabled;
+  const accountLink = $('#accountLink');
+  if (accountLink) {
+    const needsOwnAccount = !state.owner && !sessionToken && state.share?.permissions.includes('ai');
+    accountLink.classList.toggle('hide', !needsOwnAccount);
+    if (needsOwnAccount) {
+      accountLink.href = '/?returnTo=' + encodeURIComponent(location.href);
+      accountLink.textContent = 'Kendi AI hesabını bağla';
+    }
+  }
   if (!state.owner) {
-    $('#sharePanel')?.classList.add('hide');
     if (!state.share.permissions.includes('ai')) $('#askAi').disabled = true;
   }
 }
@@ -316,7 +324,7 @@ function render() {
 async function poll() {
   try { await loadData(); }
   catch (error) { showError('#chatStatus', error); }
-  finally { state.pollTimer = setTimeout(poll, 1500); }
+  finally { state.pollTimer = setTimeout(poll, 1000); }
 }
 
 document.querySelectorAll('[data-mode]').forEach(button => {
