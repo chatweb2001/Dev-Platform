@@ -397,6 +397,31 @@ app.get('/share/:token', async (req, reply) => {
     permissionRequests: listSharePermissionRequests(chat.id, share.id),
   };
 });
+app.post('/share/:token/join', async (req, reply) => {
+  const token = (req.headers.authorization ?? '').replace(/^Bearer /, '');
+  const session = verifyToken(token);
+  if (!session || session.kind !== 'session' || !getUser(session.uid)) {
+    return reply.code(401).send({ error: 'Kendi Dev Platform hesabınla giriş yapmalısın. Bu adım AI eklentini ve hesabını projeye güvenli bağlar.' });
+  }
+  const body = req.body as { name?: unknown } | null;
+  const name = typeof body?.name === 'string' && body.name.trim()
+    ? body.name.trim().slice(0, 80)
+    : getUser(session.uid)?.name ?? 'Katılımcı';
+  try {
+    const member = joinChatShare((req.params as any).token, session.uid, name);
+    if (!member) return reply.code(403).send({ error: 'Bu bağlantı AI katılımına izin vermiyor veya hesap sahibi davet sahibi.' });
+    const share = resolveChatShare((req.params as any).token)!;
+    const chat = getChat(share.chatId);
+    return {
+      joined: true,
+      member,
+      members: listShareMembers(share.id),
+      providers: chat ? listProviders(chat.userId, share.id).filter(p => p.available) : [],
+    };
+  } catch (error) {
+    return reply.code(400).send({ error: (error as Error).message });
+  }
+});
 app.get('/share/:token/messages', async (req, reply) => {
   const share = resolveChatShare((req.params as any).token);
   if (!share || !share.permissions.includes('view')) return reply.code(404).send({ error: 'Davet bağlantısı geçersiz veya erişim izni yok.' });
@@ -425,7 +450,7 @@ app.get('/share/:token/tasks', async (req, reply) => {
   return { tasks, permissionRequests: listSharePermissionRequests(share.chatId, share.id) };
 });
 function parseOwnerPermissionPrompt(value: string) {
-  const match = value.match(/\\[\\[ASK_OWNER\\]\\]([\\s\\S]*?)\\[\\[\\/ASK_OWNER\\]\\]/);
+  const match = value.match(/\[\[ASK_OWNER\]\]([\s\S]*?)\[\[\/ASK_OWNER\]\]/);
   if (!match) return { prompt: value.trim(), question: value.trim(), choices: undefined as any };
   let payload: any;
   try { payload = JSON.parse(match[1].trim()); }
@@ -441,7 +466,7 @@ function parseOwnerPermissionPrompt(value: string) {
     label: typeof choice?.label === 'string' ? choice.label : '',
     effect: choice?.effect,
   }));
-  if (choices.some((choice: any) => !choice.label.trim() || choice.label.length > 80 ||
+  if (choices.some((choice: any) => !choice.label.trim() || choice.label.length > 240 ||
       !['once', 'always', 'deny'].includes(choice.effect)) ||
       new Set(choices.map((choice: any) => choice.id)).size !== choices.length) {
     throw new Error('ASK_OWNER seçeneklerinde benzersiz kimlik, görünen metin ve once/always/deny etkisi gerekli.');
