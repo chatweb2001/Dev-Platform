@@ -38,3 +38,38 @@ test('bridge rejects unknown sites, invalid accounts, and empty or oversized pro
   await assert.rejects(submitBridge('owner-a', 'chatgpt', '   ', {}, accountA));
   await assert.rejects(submitBridge('owner-a', 'chatgpt', 'x'.repeat(30001), {}, accountA));
 });
+
+test('one Chrome account can deliver different sites concurrently but never two prompts to one site', async t => {
+  t.after(() => closeBridge());
+
+  touchBridge('owner-a', accountA, 'Mixed profile', ['chatgpt', 'claude']);
+  const firstResult = submitBridge('owner-a', 'chatgpt', 'ChatGPT prompt', {}, accountA);
+  const secondResult = submitBridge('owner-a', 'claude', 'Claude prompt', {}, accountA);
+  const thirdResult = submitBridge('owner-a', 'chatgpt', 'Second ChatGPT prompt', {}, accountA);
+
+  const first = pullBridge('owner-a', accountA, ['chatgpt', 'claude']);
+  assert.ok(first);
+  assert.equal(first.site, 'chatgpt');
+
+  const second = pullBridge('owner-a', accountA, ['chatgpt', 'claude']);
+  assert.ok(second);
+  assert.equal(second.site, 'claude');
+
+  // Both sites are currently in use, so neither may receive a second prompt.
+  assert.equal(pullBridge('owner-a', accountA, ['chatgpt', 'claude']), null);
+
+  assert.equal(pushBridge('owner-a', accountA, first.id, 'ChatGPT answer'), true);
+  // Retrying a push whose first response was lost must remain safe.
+  assert.equal(pushBridge('owner-a', accountA, first.id, 'ChatGPT answer'), true);
+  assert.equal(await firstResult, 'ChatGPT answer');
+
+  // As soon as the ChatGPT tab is free, its next queued prompt can be claimed.
+  const third = pullBridge('owner-a', accountA, ['chatgpt']);
+  assert.ok(third);
+  assert.equal(third.prompt, 'Second ChatGPT prompt');
+
+  assert.equal(pushBridge('owner-a', accountA, second.id, 'Claude answer'), true);
+  assert.equal(pushBridge('owner-a', accountA, third.id, 'Second ChatGPT answer'), true);
+  assert.equal(await secondResult, 'Claude answer');
+  assert.equal(await thirdResult, 'Second ChatGPT answer');
+});
