@@ -368,7 +368,7 @@ app.post('/chats/:id/permissions/:requestId/decision', async (req, reply) => {
     const selectedChoice = pending.choices.find(item => item.id === body.choiceId)!;
     const task = launchSharedTask(chat, {
       ...pending,
-      prompt: pending.prompt + '\\n\\nProje sahibinin izin seçimi: ' + selectedChoice.label +
+      prompt: pending.prompt + '\n\nProje sahibinin izin seçimi: ' + selectedChoice.label +
         '. Bu seçimin kapsamına sadık kal; daha geniş yetki varsayma.',
     });
     attachPermissionTask(pending.id, task.id);
