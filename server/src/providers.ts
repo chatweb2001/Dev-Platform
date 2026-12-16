@@ -85,7 +85,7 @@ function bridge(site: BridgeSite, instanceId: string, instanceLabel: string, bri
     async complete(messages: ChatMsg[], ctx: Ctx) {
       const last = [...messages].reverse().find(m => m.role === 'user')?.content ?? '';
       const header = [ctx.repo && `[Depo: ${ctx.repo}]`, ctx.topic && `[Konu: ${ctx.topic}]`].filter(Boolean).join('\n');
-      return submitBridge(ctx.userId ?? '', site, header ? `${header}\n\n${last}` : last, ctx, instanceId);
+      return submitBridge(bridgeUserId ?? ctx.userId ?? '', site, header ? `${header}\n\n${last}` : last, ctx, instanceId);
     },
   };
 }
