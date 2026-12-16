@@ -63,6 +63,7 @@ function setMode(mode) {
   if (managerRow) managerRow.classList.toggle('hide', mode !== 'manager');
   const managerSelect = $('#managerSelect');
   if (managerSelect) managerSelect.disabled = mode !== 'manager';
+  if (state.providers.length) renderProviders();
 }
 
 async function loadData() {
