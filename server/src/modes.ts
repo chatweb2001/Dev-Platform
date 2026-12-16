@@ -202,6 +202,8 @@ async function askCollaboratively(
         choices: ownerRequest.choices,
       });
       attachPermissionTask(request.id, t.id);
+      t.waitingForPermission = true;
+      saveTask(t);
       post(t, 'question', provider, ownerRequest.question, { role: roleOf(provider, t) });
       post(t, 'status', provider, 'Proje sahibinden izin yanıtı bekleniyor.');
       return 'Proje sahibine izin isteği gönderildi: ' + ownerRequest.question +
@@ -307,6 +309,7 @@ export async function runMode(t: Task, history: ChatMsg[]): Promise<string> {
       t.subtasks = t.providers.map(p => mk(p, t.prompt));
       post(t, 'system', 'system', `Takım çalışması başladı. ${t.providers.length} AI aynı görevi yapıyor; birbirlerine soru sorabilirler.`);
       await Promise.all(t.subtasks.map(s => runSub(t, s, history)));
+      if (t.waitingForPermission) return 'Proje sahibinden izin yanıtı bekleniyor.';
       const ok = t.subtasks.filter(s => s.status === 'done');
       if (!ok.length) throw new Error(t.subtasks.map(s => s.error).join(' | '));
       if (ok.length === 1) return ok[0].result!;
@@ -330,18 +333,21 @@ export async function runMode(t: Task, history: ChatMsg[]): Promise<string> {
         `Sen bu görevde YÖNETİCİ AI'sın. Takım arkadaşlarına işleri dağıt ve sonuçları denetle.\nGörev: ${t.prompt}\nÇalışanlar: ${workers.join(', ')}\nPlanı yalnızca JSON dizi olarak döndür: [{"provider":"<seçili çalışan kimliği>","prompt":"<ona verilecek görev>"}]. En fazla ${workers.length} iş üret.\nYalnızca çalışan listesindeki tam provider kimliklerini kullan.`,
         [],
       );
+      if (t.waitingForPermission) return 'Proje sahibinden izin yanıtı bekleniyor.';
       t.subtasks = parsePlan(plan, workers, t.prompt).map(x => mk(x.provider, x.prompt));
       post(t, 'message', boss,
         `Çalışanlara dağıtılan plan:\n${t.subtasks.map(s => `- ${providerLabel(s.provider, t)}: ${s.prompt}`).join('\n')}`,
       );
       saveTask(t);
       await Promise.all(t.subtasks.map(s => runSub(t, s, [])));
+      if (t.waitingForPermission) return 'Proje sahibinden izin yanıtı bekleniyor.';
       const summary = await askCollaboratively(
         t,
         boss,
         `Yönetici olarak çalışanların sonuçlarını incele, çelişkileri çöz, eksikleri tamamla ve nihai cevabı yaz.\n\nGörev: ${t.prompt}\n\n${combine(t.subtasks, t)}`,
         [],
       );
+      if (t.waitingForPermission) return 'Proje sahibinden izin yanıtı bekleniyor.';
       post(t, 'status', boss, 'Yönetici AI nihai değerlendirmeyi tamamladı.');
       return summary;
     }
