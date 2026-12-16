@@ -19,7 +19,7 @@ import {
   addRoomMessage, attachPermissionTask, createAiPermissionRequest, createChatShare,
   decideAiPermissionRequest, getAiPermissionRequest, hasPermanentAiGrant,
   listAiPermissionRequests, listChatShares, listRoomMessages, listSharePermissionRequests,
-  resolveChatShare, revokeChatShare, joinChatShare, listShareMembers,
+  resolveChatShare, revokeChatShare, joinChatShare, listShareMembers, isShareMember,
 } from './collaboration.js';
 
 const app = Fastify({ logger: true, bodyLimit: 2 * 1024 * 1024 });
@@ -393,10 +393,10 @@ app.get('/share/:token', async (req, reply) => {
     chat: { id: chat.id, title: chat.title, repo: chat.repo },
     share: { id: share.id, label: share.label, permissions: share.permissions, expiresAt: share.expiresAt },
     messages: listRoomMessages(chat.id),
-    providers: share.permissions.includes('ai')
-      ? listProviders(chat.userId, share.id).filter(p => p.available).map(p => ({ id: p.id, label: p.label, kind: p.kind }))
-      : [],
-    permissionRequests: share.permissions.includes('ai') ? listSharePermissionRequests(chat.id, share.id) : [],
+    // The share token alone grants room access, not access to the owner's AI sessions.
+    // Signed-in members receive their available provider list from /join instead.
+    providers: [],
+    permissionRequests: [],
   };
 });
 app.post('/share/:token/join', {
@@ -451,7 +451,10 @@ app.post('/share/:token/messages', {
 });
 app.get('/share/:token/tasks', async (req, reply) => {
   const share = resolveChatShare((req.params as any).token);
+  const session = verifyToken((req.headers.authorization ?? '').replace(/^Bearer /, ''));
   if (!share || !share.permissions.includes('ai')) return reply.code(403).send({ error: 'Bu davet bağlantısı AI erişimi içermiyor.' });
+  if (!session || session.kind !== 'session' || !isShareMember(share.id, session.uid))
+    return reply.code(403).send({ error: 'AI görevlerini görebilmek için kendi hesabınla giriş yapıp bu davete katılmalısın.' });
   const tasks = tasksOfChat(share.chatId).filter(t => t.shareId === share.id).map(sharedTaskView);
   return { tasks, permissionRequests: listSharePermissionRequests(share.chatId, share.id) };
 });
@@ -487,7 +490,10 @@ app.post('/share/:token/tasks', {
   preHandler: rateLimit('shared-ai-request', 10, 10 * 60 * 1000, 'Çok fazla AI isteği. Biraz sonra tekrar dene.'),
 }, async (req, reply) => {
   const share = resolveChatShare((req.params as any).token);
+  const session = verifyToken((req.headers.authorization ?? '').replace(/^Bearer /, ''));
   if (!share || !share.permissions.includes('ai')) return reply.code(403).send({ error: 'Bu davet bağlantısı AI isteği gönderme izni içermiyor.' });
+  if (!session || session.kind !== 'session' || !isShareMember(share.id, session.uid))
+    return reply.code(403).send({ error: 'AI kullanımı için kendi Dev Platform hesabınla giriş yapıp projeye katılmalısın.' });
   const chat = getChat(share.chatId);
   if (!chat) return reply.code(404).send({ error: 'Proje sohbeti bulunamadı.' });
   const body = req.body as {
