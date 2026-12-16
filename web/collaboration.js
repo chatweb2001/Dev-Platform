@@ -92,14 +92,6 @@ async function loadData() {
         } catch (joinError) {
           console.info('Project collaborator join:', joinError.message);
         }
-      } else {
-        // A signed-in member remains registered between refreshes.
-        const joinData = await api('/share/' + encodeURIComponent(shareToken) + '/join', {
-          method: 'POST',
-          body: JSON.stringify({ name: guestName }),
-        }).catch(() => null);
-        state.memberJoined = !!joinData?.joined;
-        state.providers = joinData?.providers || [];
       }
       if (state.memberJoined) {
         const taskData = await api('/share/' + encodeURIComponent(shareToken) + '/tasks');
