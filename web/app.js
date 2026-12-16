@@ -49,6 +49,19 @@ async function start() {
   await refreshProviders();
   await loadChats();
   if (chatId) await renderChat();
+
+  // After an invited collaborator signs in, return to the exact private project room.
+  const returnTo = new URLSearchParams(location.search).get('returnTo');
+  if (returnTo) {
+    try {
+      const target = new URL(returnTo, location.origin);
+      if (target.origin === location.origin &&
+          target.pathname === '/collaboration' &&
+          target.searchParams.has('share')) {
+        location.replace(target.href);
+      }
+    } catch { /* Ignore malformed return targets. */ }
+  }
 }
 $('#outBtn').onclick = logout;
 $('#collabBtn').onclick = () => {
