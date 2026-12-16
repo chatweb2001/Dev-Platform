@@ -450,7 +450,7 @@ app.post('/share/:token/tasks', {
   if (!chat) return reply.code(404).send({ error: 'Proje sohbeti bulunamadı.' });
   const body = req.body as {
     name?: unknown; prompt?: unknown; providers?: unknown; mode?: unknown;
-    manager?: unknown; edit?: unknown; autoCommit?: unknown;
+    manager?: unknown; edit?: unknown; autoCommit?: unknown; subtasks?: unknown;
   } | null;
   const rawPrompt = typeof body?.prompt === 'string' ? body.prompt.trim() : '';
   let permissionData: ReturnType<typeof parseOwnerPermissionPrompt>;
@@ -475,7 +475,21 @@ app.post('/share/:token/tasks', {
   if (mode === 'single' && allProviders.length !== 1)
     return reply.code(400).send({ error: 'Tekli modda bir AI seçilmeli.' });
   if (mode === 'split') {
-    subtasks = allProviders.map(provider => ({ provider, prompt }));
+    if (body?.subtasks !== undefined) {
+      if (!Array.isArray(body.subtasks) || body.subtasks.length !== allProviders.length ||
+          body.subtasks.some(item => !item || typeof item !== 'object' || Array.isArray(item) ||
+            typeof (item as any).provider !== 'string' || !allProviders.includes((item as any).provider) ||
+            typeof (item as any).prompt !== 'string' || !(item as any).prompt.trim() ||
+            (item as any).prompt.length > 30000)) {
+        return reply.code(400).send({ error: 'Split modunda her seçili AI için ayrı ve geçerli bir görev gerekli.' });
+      }
+      subtasks = body.subtasks as { provider:string; prompt:string }[];
+      if (new Set(subtasks.map(item => item.provider)).size !== allProviders.length) {
+        return reply.code(400).send({ error: 'Split görevlerinde her AI tam bir kez bulunmalı.' });
+      }
+    } else {
+      subtasks = allProviders.map(provider => ({ provider, prompt }));
+    }
   }
   if (mode === 'manager') {
     if (!manager || !allProviders.includes(manager) || allProviders.length < 2)
