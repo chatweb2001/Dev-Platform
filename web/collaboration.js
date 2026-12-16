@@ -351,7 +351,7 @@ $('#askAi').addEventListener('click', async () => {
     const known = state.providers
       .map(p => ({ id:p.id, label:p.label }))
       .sort((a,b) => Math.max(b.id.length,b.label.length)-Math.max(a.id.length,a.label.length));
-    body.subtasks = prompt.split(/\\r?\\n/).map(line => {
+    body.subtasks = prompt.split(/\r?\n/).map(line => {
       const text = line.trim();
       const item = known.find(p =>
         text.startsWith(p.id + ':') ||
