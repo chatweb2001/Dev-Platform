@@ -242,7 +242,7 @@ async function renderChat() {
   const [chat, tasks] = await Promise.all([api('/chats/' + chatId), api(`/chats/${chatId}/tasks`)]);
   if (chat.repo && !$('#repo').value) $('#repo').value = chat.repo;
   const msgs = chat.messages.map(m => `<div class="m ${m.role}">${esc(m.content)}</div>`).join('');
-  const running = tasks.filter(t => t.status === 'queued' || t.status === 'running');
+  const running = tasks.filter(t => t.status === 'queued' || t.status === 'running' || t.status === 'waiting_permission');
 
   const nameFor = id => {
     const item = [...document.querySelectorAll('input[name=prov]')].find(input => input.value === id);
@@ -288,7 +288,7 @@ async function renderChat() {
         <div class="agent-event-foot"><a href="${esc(chatUrl.toString())}">Bu görev sohbetini aç ↗</a></div>
       </article>`;
     }).join('');
-    const stateLabel = { queued: 'Sırada', running: 'Çalışıyor', done: 'Tamamlandı', failed: 'Başarısız' }[t.status] || t.status;
+    const stateLabel = { queued: 'Sırada', running: 'Çalışıyor', waiting_permission: 'İzin bekliyor', done: 'Tamamlandı', failed: 'Başarısız' }[t.status] || t.status;
     const modeLabel = { single: 'Tekli', team: 'Birlikte', split: 'Ayrı görevler', manager: 'Yönetici + çalışanlar' }[t.mode] || t.mode;
     const summary = `Görev ${modeLabel} · ${stateLabel}`;
     const manager = managerLabel
