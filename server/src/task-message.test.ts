@@ -40,5 +40,7 @@ test('manager identity is labelled as manager and manager is not repeated as a w
     'http://localhost:3000',
   );
   assert.match(message, /\*\*Rolün:\*\* Takım yöneticisi/);
-  assert.doesNotMatch(message, /Gemini \(gemini-account\).*Diğer takım üyeleri/s);
+  const otherMembers = message.split('**Diğer takım üyeleri:**')[1]?.split('\n\n')[0] ?? '';
+  assert.doesNotMatch(otherMembers, /Gemini/);
+  assert.match(otherMembers, /ChatGPT/);
 });
