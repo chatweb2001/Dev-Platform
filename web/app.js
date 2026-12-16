@@ -387,7 +387,14 @@ $('#send').onsubmit = async e => {
     // create a second task when the server accepted the first request.
     const signature = JSON.stringify(body);
     if (!pendingSubmission || pendingSubmission.signature !== signature) {
-      pendingSubmission = { id: crypto.randomUUID(), signature };
+      pendingSubmission = {
+        id: globalThis.crypto?.randomUUID?.() ??
+          'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+            const random = Math.random() * 16 | 0;
+            return (c === 'x' ? random : (random & 0x3 | 0x8)).toString(16);
+          }),
+        signature,
+      };
     }
     body.clientRequestId = pendingSubmission.id;
 
