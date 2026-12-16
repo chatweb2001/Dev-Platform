@@ -91,6 +91,8 @@ export function addTaskEvent(
   return value;
 }
 export const getTask = (id: string) => db.tasks[id];
+export const findTaskByClientRequest = (userId: string, chatId: string, clientRequestId: string) =>
+  Object.values(db.tasks).find(task => task.userId === userId && task.chatId === chatId && task.clientRequestId === clientRequestId);
 export const allTasks = () => Object.values(db.tasks);
 export const tasksOfChat = (chatId: string) => allTasks().filter(t => t.chatId === chatId).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 export function saveTask(t: Task) { t.updatedAt = now(); save(); }
