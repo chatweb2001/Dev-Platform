@@ -158,7 +158,7 @@ export function createAiPermissionRequest(input: {
   if (choices.length < 1 || choices.length > 12 ||
       new Set(choices.map(c => c.id)).size !== choices.length ||
       choices.some(c => !/^[a-z0-9_-]{1,32}$/.test(c.id) ||
-        typeof c.label !== 'string' || !c.label.trim() || c.label.length > 80 ||
+        typeof c.label !== 'string' || !c.label.trim() || c.label.length > 240 ||
         !(['once', 'always', 'deny'] as string[]).includes(c.effect))) {
     throw new Error('İzin seçenekleri geçersiz. 1-12 adet benzersiz seçenek gerekli.');
   }
@@ -170,7 +170,7 @@ export function createAiPermissionRequest(input: {
     providers: [...input.providers], mode: input.mode, manager: input.manager,
     subtasks: input.subtasks?.map(s => ({ ...s })), capability: input.capability,
     edit: input.edit === true, autoCommit: input.autoCommit === true,
-    choices: choices.map(c => ({ ...c, label: c.label.trim() })),
+    choices: choices.map(c => ({ ...c })),
     status: 'pending', createdAt: now(),
   };
   db.permissions[request.id] = request;
