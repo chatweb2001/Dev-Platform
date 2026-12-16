@@ -8,7 +8,7 @@ const chatId = params.get('chat') || '';
 const sessionToken = localStorage.getItem('dp_token') || '';
 const state = {
   owner: false, share: null, chat: null, messages: [], providers: [],
-  permissionRequests: [], tasks: [], selected: new Set(), mode: 'team',
+  permissionRequests: [], tasks: [], shares: [], selected: new Set(), mode: 'team',
   lastMessageSequence: 0, pollTimer: null, busy: false,
 };
 const guestName = shareToken
@@ -51,11 +51,18 @@ function roleName(role) {
 }
 function setMode(mode) {
   state.mode = mode;
+  if (mode === 'single' && state.selected.size > 1) {
+    const first = state.providers.find(p => state.selected.has(p.id));
+    state.selected.clear();
+    if (first) state.selected.add(first.id);
+  }
   document.querySelectorAll('[data-mode]').forEach(button => {
     button.classList.toggle('selected', button.dataset.mode === mode);
   });
+  const managerRow = $('#managerRow');
+  if (managerRow) managerRow.classList.toggle('hide', mode !== 'manager');
   const managerSelect = $('#managerSelect');
-  if (managerSelect) managerSelect.classList.toggle('hide', mode !== 'manager');
+  if (managerSelect) managerSelect.disabled = mode !== 'manager';
 }
 
 async function loadData() {
@@ -85,6 +92,7 @@ async function loadData() {
     state.messages = data.messages || [];
     state.permissionRequests = data.permissionRequests || [];
     state.tasks = data.tasks || [];
+    state.shares = data.shares || [];
     state.providers = (await api('/providers')).filter(p => p.available).map(p => ({ id:p.id, label:p.label, kind:p.kind }));
   }
   state.lastMessageSequence = Math.max(state.lastMessageSequence,
@@ -164,7 +172,7 @@ function renderProviders() {
   if (manager) {
     const old = manager.value;
     manager.innerHTML = '<option value="">Yönetici AI hesabını seç</option>' +
-      available.filter(p => state.selected.has(p.id)).map(p =>
+      available.map(p =>
         `<option value="${escapeHtml(p.id)}">${escapeHtml(p.label)}</option>`).join('');
     if ([...manager.options].some(option => option.value === old)) manager.value = old;
   }
@@ -236,7 +244,7 @@ function renderPermissions() {
     return `<article class="permission-card">
       <div class="permission-meta">${escapeHtml(request.requesterName)} · ${escapeHtml(capability)} · ${escapeHtml(formatTime(request.createdAt))}</div>
       <h3>${escapeHtml(names || 'AI katılımcısı')} izin istiyor</h3>
-      <div class="permission-question">${escapeHtml(request.prompt)}</div>
+      <div class="permission-question">${escapeHtml(request.question || request.prompt)}</div>
       <div class="permission-options">${options}</div>
     </article>`;
   }).join('');
@@ -307,7 +315,7 @@ $('#askAi').addEventListener('click', async () => {
   if (!providers.length) { $('#aiStatus').textContent = 'En az bir AI seç.'; return; }
   if (mode === 'single' && providers.length !== 1) { $('#aiStatus').textContent = 'Single modda yalnızca bir AI seç.'; return; }
   const manager = mode === 'manager' ? $('#managerSelect').value : undefined;
-  if (mode === 'manager' && (!manager || providers.length < 2)) {
+  if (mode === 'manager' && (!manager || !providers.includes(manager) || providers.length < 2)) {
     $('#aiStatus').textContent = 'Manager modunda bir yönetici ve en az bir çalışan seç.'; return;
   }
   const body = {
@@ -315,17 +323,50 @@ $('#askAi').addEventListener('click', async () => {
     manager, edit: $('#editProject').checked || $('#autoCommit').checked,
     autoCommit: $('#autoCommit').checked,
   };
+  if (mode === 'split') {
+    const known = state.providers
+      .map(p => ({ id:p.id, label:p.label }))
+      .sort((a,b) => Math.max(b.id.length,b.label.length)-Math.max(a.id.length,a.label.length));
+    body.subtasks = prompt.split(/\\r?\\n/).map(line => {
+      const text = line.trim();
+      const item = known.find(p =>
+        text.startsWith(p.id + ':') ||
+        text.toLocaleLowerCase('tr-TR').startsWith(p.label.toLocaleLowerCase('tr-TR') + ':')
+      );
+      if (!item) return null;
+      const prefix = text.startsWith(item.id + ':') ? item.id : item.label;
+      return { provider:item.id, prompt:text.slice(prefix.length + 1).trim() };
+    }).filter(item => item && item.prompt);
+    if (!body.subtasks.length || body.subtasks.length !== providers.length) {
+      $('#aiStatus').textContent = 'Split modunda her seçili AI için ayrı satır yaz: AI adı: görev.';
+      return;
+    }
+  }
   state.busy = true;
   $('#askAi').disabled = true;
   $('#aiStatus').textContent = 'İstek gönderiliyor…';
   try {
-    const result = await api('/share/' + encodeURIComponent(shareToken) + '/tasks', {
-      method:'POST', body:JSON.stringify(body),
-    });
+    let result;
+    if (state.owner) {
+      const ownerBody = {
+        mode, prompt, providers: mode === 'manager' ? providers.filter(id => id !== manager) : providers,
+        manager, edit: body.edit, autoCommit: body.autoCommit,
+        peerQuestions:true, generalQuestions:false,
+        ...(body.subtasks ? { subtasks:body.subtasks } : {}),
+      };
+      result = await api('/chats/' + encodeURIComponent(chatId) + '/tasks', {
+        method:'POST', body:JSON.stringify(ownerBody),
+      });
+      $('#aiStatus').textContent = 'Görev proje sahibinin AI bağlantılarına gönderildi.';
+    } else {
+      result = await api('/share/' + encodeURIComponent(shareToken) + '/tasks', {
+        method:'POST', body:JSON.stringify(body),
+      });
+      $('#aiStatus').textContent = result.status === 'approval_required'
+        ? 'İzin isteği proje sahibine anlık olarak iletildi.'
+        : 'İstek kabul edildi ve AI görevi başlatıldı.';
+    }
     $('#aiPrompt').value = '';
-    $('#aiStatus').textContent = result.status === 'approval_required'
-      ? 'İzin isteği proje sahibine anlık olarak iletildi.'
-      : 'İstek kabul edildi ve AI görevi başlatıldı.';
     await loadData();
   } catch (error) { showError('#aiStatus', error); }
   finally { state.busy = false; renderProviders(); }
