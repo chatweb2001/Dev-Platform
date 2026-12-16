@@ -19,7 +19,8 @@ export interface ChatShare {
 export interface AiPermissionRequest {
   id: string; chatId: string; ownerId: string; shareId: string;
   requesterId: string; requesterName: string; prompt: string; providers: string[];
-  mode: 'single' | 'team'; choices: PermissionChoice[];
+  mode: 'single' | 'team'; capability: string; edit: boolean; autoCommit: boolean;
+  choices: PermissionChoice[];
   status: 'pending' | 'approved' | 'denied'; selectedChoiceId?: string;
   createdAt: string; decidedAt?: string; taskId?: string;
 }
@@ -119,7 +120,7 @@ export function listRoomMessages(chatId: string, after = 0) {
 export function createAiPermissionRequest(input: {
   chatId: string; ownerId: string; shareId: string; requesterId: string;
   requesterName: string; prompt: string; providers: string[]; mode: 'single' | 'team';
-  choices?: PermissionChoice[];
+  capability: string; edit?: boolean; autoCommit?: boolean; choices?: PermissionChoice[];
 }) {
   const choices = input.choices?.length ? input.choices : DEFAULT_CHOICES;
   if (choices.length < 2 || choices.length > 6 ||
@@ -133,7 +134,8 @@ export function createAiPermissionRequest(input: {
     id: randomUUID(), chatId: input.chatId, ownerId: input.ownerId,
     shareId: input.shareId, requesterId: input.requesterId,
     requesterName: input.requesterName.slice(0, 80), prompt: input.prompt.trim(),
-    providers: [...input.providers], mode: input.mode,
+    providers: [...input.providers], mode: input.mode, capability: input.capability,
+    edit: input.edit === true, autoCommit: input.autoCommit === true,
     choices: choices.map(c => ({ ...c, label: c.label.trim() })),
     status: 'pending', createdAt: now(),
   };
@@ -150,12 +152,12 @@ export function listAiPermissionRequests(chatId: string) {
 export function listSharePermissionRequests(chatId: string, shareId: string) {
   return listAiPermissionRequests(chatId).filter(r => r.shareId === shareId);
 }
-export function hasPermanentAiGrant(shareId: string) {
-  return db.grants.some(g => g.shareId === shareId && g.capability === 'ai.run');
+export function hasPermanentAiGrant(shareId: string, capability = 'ai.run') {
+  return db.grants.some(g => g.shareId === shareId && g.capability === capability);
 }
-export function grantPermanentAiAccess(shareId: string) {
-  if (!hasPermanentAiGrant(shareId)) {
-    db.grants.push({ shareId, capability: 'ai.run', createdAt: now() });
+export function grantPermanentAiAccess(shareId: string, capability = 'ai.run') {
+  if (!hasPermanentAiGrant(shareId, capability)) {
+    db.grants.push({ shareId, capability, createdAt: now() });
     persist();
   }
 }
@@ -169,7 +171,7 @@ export function decideAiPermissionRequest(
   request.selectedChoiceId = choice.id;
   request.status = choice.effect === 'deny' ? 'denied' : 'approved';
   request.decidedAt = now();
-  if (choice.effect === 'always') grantPermanentAiAccess(request.shareId);
+  if (choice.effect === 'always') grantPermanentAiAccess(request.shareId, request.capability);
   persist();
   return { request, effect: choice.effect };
 }
