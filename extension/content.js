@@ -115,7 +115,7 @@ async function ask(prompt) {
     }
 
     const remaining = readInput(input);
-    if (!input.isConnected || normalizeText(remaining) !== normalizeText(prompt)) {
+    if (!input.isConnected || normalizeText(remaining) === '') {
       submissionConfirmed = true;
       break;
     }
