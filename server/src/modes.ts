@@ -122,7 +122,7 @@ function extractPeerQuestions(text: string) {
 }
 
 function cleanPeerTags(text: string) {
-  return text.replace(/\[\[ASK_OWNER\]\][\s\S]*?\[\[\/ASK_OWNER\]\]/g, '').trim();
+  return text.replace(peerTag, '').replace(/\n{3,}/g, '\n\n').trim();
 }
 function cleanOwnerPermission(text: string) {
   return text.replace(/\[\[ASK_OWNER\]\][\s\S]*?\[\[\/ASK_OWNER\]\]/g, '').trim();
