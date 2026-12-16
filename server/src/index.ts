@@ -250,15 +250,499 @@ async function assertSharedProjectAccess(chat: Chat, edit: boolean, autoCommit: 
   }
 }
 function launchSharedTask(chat: Chat, input: {
-  prompt: string; providers: string[]; mode: 'single' | 'team';
+  prompt: string; providers: string[]; mode: Mode; manager?: string;
+  subtasks?: { provider: string; prompt: string }[];
   edit: boolean; autoCommit: boolean; requesterName: string; shareId: string;
 }) {
   const task = createTask({
     chatId: chat.id, userId: chat.userId, mode: input.mode,
     prompt: input.prompt, repo: chat.repo, providers: input.providers,
+    manager: input.manager,
     historyLen: chat.messages.length, edit: input.edit || input.autoCommit,
     autoCommit: input.autoCommit, peerQuestions: true, generalQuestions: false,
-    subtasks: [],
+    subtasks: (input.subtasks ?? []).map((sub, index) => ({
+      id: 's' + index, provider: sub.provider, prompt: sub.prompt, status: 'queued' as const,
+    })),
+  });
+  addMessage(chat, {
+    role: 'user',
+    content: '[Paylaşılan proje isteği · ' + input.requesterName + '] ' + input.prompt,
+  });
+  addRoomMessage({
+    chatId: chat.id, senderId: 'system', senderName: 'Dev Platform',
+    senderRole: 'system',
+    content: input.requesterName + ' için AI görevi başlatıldı · ' + task.id.slice(0, 8),
+  });
+  flushStore();
+  enqueue(task.id);
+  return task;
+}
+
+// Proje sahibinin davet bağlantıları ve canlı sohbeti.
+app.get('/chats/:id/collaboration', async (req, reply) => {
+  const chat = getChat((req.params as any).id);
+  if (!chat || chat.userId !== uid(req)) return reply.code(404).send({ error: 'Sohbet bulunamadı.' });
+  return {
+    chat: { id: chat.id, title: chat.title, repo: chat.repo },
+    messages: listRoomMessages(chat.id),
+    shares: listChatShares(chat.id, uid(req)),
+    permissionRequests: listAiPermissionRequests(chat.id),
+    tasks: tasksOfChat(chat.id).map(sharedTaskView),
+  };
+});
+app.post('/chats/:id/room/messages', async (req, reply) => {
+  const chat = getChat((req.params as any).id);
+  if (!chat || chat.userId !== uid(req)) return reply.code(404).send({ error: 'Sohbet bulunamadı.' });
+  const body = req.body as { content?: unknown } | null;
+  if (!body || typeof body.content !== 'string' || !body.content.trim() || body.content.length > 12000)
+    return reply.code(400).send({ error: 'Mesaj boş olamaz ve 12.000 karakteri aşamaz.' });
+  return addRoomMessage({
+    chatId: chat.id, senderId: uid(req), senderName: getUser(uid(req))?.name ?? 'Proje sahibi',
+    senderRole: 'owner', content: body.content.trim(),
+  });
+});
+app.post('/chats/:id/shares', async (req, reply) => {
+  const chat = getChat((req.params as any).id);
+  if (!chat || chat.userId !== uid(req)) return reply.code(404).send({ error: 'Sohbet bulunamadı.' });
+  const body = req.body as { label?: unknown; permissions?: unknown; expiresInHours?: unknown } | null;
+  const allowed = ['view', 'chat', 'ai'];
+  if (body?.permissions !== undefined &&
+      (!Array.isArray(body.permissions) || body.permissions.length > 3 ||
+       body.permissions.some(p => typeof p !== 'string' || !allowed.includes(p))))
+    return reply.code(400).send({ error: 'Paylaşım izinleri geçersiz.' });
+  if (body?.label !== undefined && (typeof body.label !== 'string' || body.label.length > 80))
+    return reply.code(400).send({ error: 'Bağlantı adı en fazla 80 karakter olabilir.' });
+  if (body?.expiresInHours !== undefined &&
+      (!Number.isSafeInteger(body.expiresInHours) || (body.expiresInHours as number) < 1 || (body.expiresInHours as number) > 720))
+    return reply.code(400).send({ error: 'Bağlantı süresi 1-720 saat arasında olmalı.' });
+  try {
+    const created = createChatShare({
+      chatId: chat.id, ownerId: uid(req),
+      label: body?.label as string | undefined,
+      permissions: body?.permissions as any,
+      expiresInHours: body?.expiresInHours as number | undefined,
+    });
+    return reply.code(201).send({
+      ...created.share,
+      url: '/collaboration?share=' + encodeURIComponent(created.token),
+    });
+  } catch (error) {
+    return reply.code(400).send({ error: (error as Error).message });
+  }
+});
+app.delete('/chats/:id/shares/:shareId', async (req, reply) => {
+  const chat = getChat((req.params as any).id);
+  const { shareId } = req.params as any;
+  if (!chat || chat.userId !== uid(req)) return reply.code(404).send({ error: 'Sohbet bulunamadı.' });
+  return revokeChatShare(chat.id, uid(req), shareId)
+    ? { revoked: true }
+    : reply.code(404).send({ error: 'Aktif davet bağlantısı bulunamadı.' });
+});
+app.post('/chats/:id/permissions/:requestId/decision', async (req, reply) => {
+  const chat = getChat((req.params as any).id);
+  const { requestId } = req.params as any;
+  if (!chat || chat.userId !== uid(req)) return reply.code(404).send({ error: 'Sohbet bulunamadı.' });
+  const body = req.body as { choiceId?: unknown } | null;
+  if (!body || typeof body.choiceId !== 'string') return reply.code(400).send({ error: 'İzin seçeneği gerekli.' });
+  const pending = getAiPermissionRequest(requestId);
+  if (!pending || pending.chatId !== chat.id || pending.ownerId !== uid(req) || pending.status !== 'pending')
+    return reply.code(404).send({ error: 'Bekleyen izin isteği bulunamadı.' });
+  const choice = pending.choices.find(item => item.id === body.choiceId);
+  if (!choice) return reply.code(400).send({ error: 'Seçilen izin seçeneği bu isteğe ait değil.' });
+  if (choice.effect !== 'deny') {
+    try { await assertSharedProjectAccess(chat, pending.edit, pending.autoCommit); }
+    catch (error) { return reply.code(403).send({ error: (error as Error).message }); }
+  }
+  const decision = decideAiPermissionRequest(requestId, chat.id, uid(req), body.choiceId);
+  if (!decision) return reply.code(409).send({ error: 'İzin isteği başka bir işlem tarafından yanıtlandı.' });
+  if (decision.effect === 'deny') {
+    addRoomMessage({
+      chatId: chat.id, senderId: 'system', senderName: 'Dev Platform',
+      senderRole: 'system', content: pending.requesterName + ' tarafından istenen AI görevi reddedildi.',
+    });
+    return { status: 'denied' };
+  }
+  try {
+    const task = launchSharedTask(chat, pending);
+    attachPermissionTask(pending.id, task.id);
+    return { status: 'approved', effect: decision.effect, task: sharedTaskView(task) };
+  } catch (error) {
+    req.log.error(error);
+    return reply.code(500).send({ error: 'İzin verildi ancak görev başlatılamadı. Proje sahibinin sunucu kayıtlarını kontrol etmesi gerekiyor.' });
+  }
+});
+
+// Özel davet bağlantısı: sadece bağlantıdaki sohbet izinleri kadar erişim verir.
+app.get('/share/:token', async (req, reply) => {
+  const share = resolveChatShare((req.params as any).token);
+  const chat = share ? getChat(share.chatId) : undefined;
+  if (!share || !chat) return reply.code(404).send({ error: 'Davet bağlantısı geçersiz, iptal edilmiş veya süresi dolmuş.' });
+  return {
+    chat: { id: chat.id, title: chat.title, repo: chat.repo },
+    share: { id: share.id, label: share.label, permissions: share.permissions, expiresAt: share.expiresAt },
+    messages: listRoomMessages(chat.id),
+    providers: listProviders(chat.userId).filter(p => p.available).map(p => ({ id: p.id, label: p.label, kind: p.kind })),
+    permissionRequests: listSharePermissionRequests(chat.id, share.id),
+  };
+});
+app.get('/share/:token/messages', async (req, reply) => {
+  const share = resolveChatShare((req.params as any).token);
+  if (!share || !share.permissions.includes('view')) return reply.code(404).send({ error: 'Davet bağlantısı geçersiz veya erişim izni yok.' });
+  const after = Number((req.query as any).after ?? 0);
+  if (!Number.isSafeInteger(after) || after < 0) return reply.code(400).send({ error: 'Mesaj imleci geçersiz.' });
+  return { messages: listRoomMessages(share.chatId, after) };
+});
+app.post('/share/:token/messages', async (req, reply) => {
+  const share = resolveChatShare((req.params as any).token);
+  if (!share || !share.permissions.includes('chat')) return reply.code(403).send({ error: 'Bu davet bağlantısı sohbet yazma izni içermiyor.' });
+  const body = req.body as { name?: unknown; content?: unknown } | null;
+  if (!body || typeof body.content !== 'string' || !body.content.trim() || body.content.length > 12000 ||
+      (body.name !== undefined && (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 80)))
+    return reply.code(400).send({ error: 'Geçerli bir ad ve 12.000 karakterden kısa mesaj gerekli.' });
+  const message = addRoomMessage({
+    chatId: share.chatId, senderId: 'share:' + share.id,
+    senderName: typeof body.name === 'string' ? body.name.trim() : 'Davetli',
+    senderRole: 'guest', content: body.content.trim(),
+  });
+  return reply.code(201).send(message);
+});
+app.get('/share/:token/tasks', async (req, reply) => {
+  const share = resolveChatShare((req.params as any).token);
+  if (!share || !share.permissions.includes('ai')) return reply.code(403).send({ error: 'Bu davet bağlantısı AI erişimi içermiyor.' });
+  const taskIds = new Set(listSharePermissionRequests(share.chatId, share.id).map(r => r.taskId).filter(Boolean));
+  const tasks = tasksOfChat(share.chatId).filter(t => taskIds.has(t.id)).map(sharedTaskView);
+  return { tasks, permissionRequests: listSharePermissionRequests(share.chatId, share.id) };
+});
+app.post('/share/:token/tasks', {
+  preHandler: rateLimit('shared-ai-request', 10, 10 * 60 * 1000, 'Çok fazla AI isteği. Biraz sonra tekrar dene.'),
+}, async (req, reply) => {
+  const share = resolveChatShare((req.params as any).token);
+  if (!share || !share.permissions.includes('ai')) return reply.code(403).send({ error: 'Bu davet bağlantısı AI isteği gönderme izni içermiyor.' });
+  const chat = getChat(share.chatId);
+  if (!chat) return reply.code(404).send({ error: 'Proje sohbeti bulunamadı.' });
+  const body = req.body as {
+    name?: unknown; prompt?: unknown; providers?: unknown; mode?: unknown;
+    manager?: unknown; edit?: unknown; autoCommit?: unknown;
+  } | null;
+  const prompt = typeof body?.prompt === 'string' ? body.prompt.trim() : '';
+  const selected = body?.providers;
+  const mode = body?.mode ?? 'team';
+  const edit = body?.edit === true;
+  const autoCommit = body?.autoCommit === true;
+  const manager = typeof body?.manager === 'string' ? body.manager : undefined;
+  const requesterName = typeof body?.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 80) : 'Davetli';
+  const modes: Mode[] = ['single', 'team', 'split', 'manager'];
+  if (!prompt || prompt.length > 30000 || !Array.isArray(selected) || !selected.length || selected.length > 16 ||
+      selected.some(p => typeof p !== 'string' || !/^[a-z][a-z0-9:_-]{0,79}$/i.test(p)) ||
+      typeof mode !== 'string' || !modes.includes(mode as Mode) || (autoCommit && !edit))
+    return reply.code(400).send({ error: 'Geçerli görev metni, AI hesapları ve çalışma modu gerekli.' });
+  if (new Set(selected).size !== selected.length) return reply.code(400).send({ error: 'Aynı AI bağlantısı birden fazla seçilemez.' });
+  const allProviders = selected as string[];
+  let providers = allProviders;
+  let subtasks: { provider: string; prompt: string }[] | undefined;
+  if (mode === 'single' && allProviders.length !== 1)
+    return reply.code(400).send({ error: 'Tekli modda bir AI seçilmeli.' });
+  if (mode === 'split') {
+    subtasks = allProviders.map(provider => ({ provider, prompt }));
+  }
+  if (mode === 'manager') {
+    if (!manager || !allProviders.includes(manager) || allProviders.length < 2)
+      return reply.code(400).send({ error: 'Yönetici modunda yönetici AI ve en az bir çalışan AI seçilmeli.' });
+    providers = allProviders.filter(id => id !== manager);
+  }
+  const available = listProviders(chat.userId);
+  const unavailable = allProviders.filter(id => !available.some(p => p.id === id && p.available));
+  if (unavailable.length) return reply.code(409).send({ error: 'Proje sahibinin seçilen AI bağlantılarından bazıları hazır değil.', unavailable });
+  const capability = autoCommit ? 'github.commit' : edit ? 'project.edit' : 'ai.run';
+  const requestInput = {
+    chatId: chat.id, ownerId: chat.userId, shareId: share.id,
+    requesterId: 'share:' + share.id, requesterName, prompt, providers,
+    mode: mode as Mode, manager, subtasks, capability, edit, autoCommit,
+  };
+  try {
+    await assertSharedProjectAccess(chat, edit, autoCommit);
+    if (hasPermanentAiGrant(share.id, capability)) {
+      const request = createAiPermissionRequest(requestInput);
+      const choice = request.choices.find(item => item.effect === 'always')!;
+      const decision = decideAiPermissionRequest(request.id, chat.id, chat.userId, choice.id)!;
+      const task = launchSharedTask(chat, request);
+      attachPermissionTask(request.id, task.id);
+      return reply.code(202).send({ status: 'started', effect: decision.effect, task: sharedTaskView(task) });
+    }
+    const request = createAiPermissionRequest(requestInput);
+    addRoomMessage({
+      chatId: chat.id, senderId: 'share:' + share.id, senderName: requesterName,
+      senderRole: 'guest', content: 'AI izin isteği: ' + prompt,
+    });
+    return reply.code(202).send({ status: 'approval_required', request });
+  } catch (error) {
+    return reply.code(403).send({ error: (error as Error).message });
+  }
+});ort fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import Fastify from 'fastify';
+import cors from '@fastify/cors';
+import { signOAuthState, signToken, verifyGoogle, verifyOAuthState, verifyToken } from './auth.js';
+import { BRIDGE_SITES, closeBridge, isBridgeSite, pendingBridge, pullBridge, pushBridge, touchBridge } from './bridge.js';
+import { rateLimit } from './rate-limit.js';
+import { config } from './config.js';
+import { commitFiles, fileUrl, getAccess, getFile, getTree, githubProfile } from './github.js';
+import { firstApiProvider, listProviders } from './providers.js';
+import { AI_PROVIDERS, createAiAccount, deleteAiAccount, isAiProvider, listAiAccounts } from './ai-credentials.js';
+import { listProviderPlugins } from './provider-plugins.js';
+import { enqueue, resumeUnfinished } from './queue.js';
+import { addMessage, createChat, createTask, deleteChat, findTaskByClientRequest, flushStore, getChat, getTask, getUser, listChats, tasksOfChat, upsertUser } from './store.js';
+import type { Chat, Mode } from './types.js';
+import { removeGithubToken, saveGithubToken } from './credentials.js';
+import {
+  addRoomMessage, attachPermissionTask, createAiPermissionRequest, createChatShare,
+  decideAiPermissionRequest, getAiPermissionRequest, hasPermanentAiGrant,
+  listAiPermissionRequests, listChatShares, listRoomMessages, listSharePermissionRequests,
+  resolveChatShare, revokeChatShare,
+} from './collaboration.js';
+
+const app = Fastify({ logger: true, bodyLimit: 2 * 1024 * 1024 });
+await app.register(cors, {
+  origin(origin, callback) {
+    const isConfiguredWebOrigin = !!origin && config.webOrigins.includes(origin);
+    const isChromeExtension = !!origin && /^chrome-extension:\/\/[a-p]{32}$/.test(origin);
+    callback(null, !origin || isConfiguredWebOrigin || isChromeExtension);
+  },
+  methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['authorization', 'content-type'],
+});
+
+const safe = /^[\w.-]+$/;
+const repoRe = /^[\w.-]+\/[\w.-]+$/;
+const uid = (req: any) => req.uid as string;
+const bridgeInstanceId = (req: any) => req.bridgeInstanceId as string;
+const SESSION = 30 * 86400;
+
+// ---- Herkese açık: web arayüzü, giriş ----
+const webDir = path.resolve(config.webDir);
+const serve = (name: string, type: string) => async (_q: any, reply: any) => {
+  const f = path.join(webDir, name);
+  return fs.existsSync(f) ? reply.type(type).send(fs.readFileSync(f)) : reply.code(404).send('web/ klasörü bulunamadı');
+};
+app.get('/', serve('index.html', 'text/html; charset=utf-8'));
+app.get('/app.js', serve('app.js', 'text/javascript; charset=utf-8'));
+app.get('/collaboration', serve('collaboration.html', 'text/html; charset=utf-8'));
+app.get('/collaboration.js', serve('collaboration.js', 'text/javascript; charset=utf-8'));
+app.get('/collaboration.css', serve('collaboration.css', 'text/css; charset=utf-8'));
+app.get('/health', async () => ({ ok: true, bridgePending: pendingBridge() }));
+app.get('/config', async () => ({ googleClientId: config.googleClientId, devLogin: config.allowDevLogin }));
+
+app.post('/auth/google', {
+  preHandler: rateLimit('auth-google', 10, 10 * 60 * 1000, 'Çok fazla Google giriş denemesi. Birkaç dakika sonra tekrar dene.'),
+}, async (req, reply) => {
+  const body = req.body as { idToken?: unknown } | null;
+  if (!body || typeof body.idToken !== 'string' || body.idToken.length > 10000) {
+    return reply.code(400).send({ error: 'INVALID_GOOGLE_TOKEN', message: 'Google giriş bilgisi eksik veya geçersiz.' });
+  }
+  const g = await verifyGoogle(body.idToken);
+  if (!g) return reply.code(401).send({ error: 'GOOGLE_AUTH_FAILED', message: 'Google girişi doğrulanamadı. Tekrar giriş yap.' });
+  if (config.allowedEmails.length && !config.allowedEmails.includes(g.email.toLowerCase()))
+    return reply.code(403).send({ error: 'Bu e-posta Dev Platform için yetkilendirilmemiş.' });
+  const u = upsertUser(g.email.toLowerCase(), g.name);
+  return { token: signToken(u.id, 'session', SESSION), user: u };
+});
+app.post('/auth/dev', {
+  preHandler: rateLimit('auth-dev', 5, 15 * 60 * 1000, 'Çok fazla geliştirici giriş denemesi. Daha sonra tekrar dene.'),
+}, async (req, reply) => {
+  if (!config.allowDevLogin) return reply.code(403).send({ error: 'Geliştirici girişi kapalı (ALLOW_DEV_LOGIN=1)' });
+  const b = req.body as { email?: unknown; name?: unknown } | null;
+  if (!b || typeof b.email !== 'string') return reply.code(400).send({ error: 'INVALID_EMAIL', message: 'Geçerli bir e-posta adresi gerekli.' });
+  const email = b.email.trim().toLowerCase();
+  if (email.length > 320 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+    return reply.code(400).send({ error: 'INVALID_EMAIL', message: 'Geçerli bir e-posta adresi gerekli.' });
+  }
+  if (config.allowedEmails.length && !config.allowedEmails.includes(email))
+    return reply.code(403).send({ error: 'Bu e-posta Dev Platform için yetkilendirilmemiş.' });
+  const name = typeof b.name === 'string' && b.name.trim() ? b.name.trim().slice(0, 120) : email;
+  const u = upsertUser(email, name);
+  return { token: signToken(u.id, 'session', SESSION), user: u };
+});
+
+
+const PUBLIC = new Set(['/', '/app.js', '/collaboration', '/collaboration.js', '/collaboration.css', '/health', '/config', '/auth/google', '/auth/dev', '/auth/github/callback']);
+app.addHook('preHandler', async (req, reply) => {
+  const url = req.url.split('?')[0];
+  if (req.method === 'OPTIONS' || PUBLIC.has(url) || url.startsWith('/share/')) return;
+  const v = verifyToken((req.headers.authorization ?? '').replace(/^Bearer /, ''));
+  if (!v || !getUser(v.uid)) return reply.code(401).send({ error: 'Giriş gerekli' });
+  if (v.kind === 'extension' && !url.startsWith('/bridge/')) return reply.code(403).send({ error: "Eklenti token'ı sadece /bridge için geçerli" });
+  if (url.startsWith('/ai-accounts') && v.kind !== 'session') {
+    return reply.code(403).send({ error: 'AI API hesaplarını yalnızca web oturumundan yönetebilirsin.' });
+  }
+  if (v.kind === 'integration' && (url.startsWith('/auth/') || url.startsWith('/bridge/')))
+    return reply.code(403).send({ error: 'Entegrasyon anahtarı bu kimlik doğrulama veya Chrome köprü rotasına erişemez.' });
+  (req as any).uid = v.uid;
+  (req as any).bridgeInstanceId = v.instanceId ?? 'legacy';
+  (req as any).bridgeInstanceLabel = v.instanceLabel ?? 'Eski Chrome bağlantısı';
+  const p = req.params as any;
+  if (p?.owner && (!safe.test(p.owner) || !safe.test(p.repo))) return reply.code(400).send({ error: 'Geçersiz depo adı' });
+});
+
+app.post('/auth/github/start', {
+  preHandler: rateLimit('auth-github-start', 10, 15 * 60 * 1000, 'Çok fazla GitHub bağlantı denemesi. Daha sonra tekrar dene.'),
+}, async (req, reply) => {
+  if (!config.githubOAuthClientId || !config.githubOAuthClientSecret)
+    return reply.code(503).send({ error: 'Sunucuda GITHUB_OAUTH_CLIENT_ID ve GITHUB_OAUTH_CLIENT_SECRET ayarlanmalı.' });
+  const url = new URL('https://github.com/login/oauth/authorize');
+  url.searchParams.set('client_id', config.githubOAuthClientId);
+  url.searchParams.set('redirect_uri', config.githubOAuthCallbackUrl);
+  url.searchParams.set('scope', config.githubOAuthScope);
+  url.searchParams.set('state', signOAuthState(uid(req)));
+  return { url: url.toString() };
+});
+app.get('/auth/github/callback', async (req, reply) => {
+  const q = req.query as { code?: string; state?: string; error?: string };
+  const userId = verifyOAuthState(q.state ?? '');
+  if (!userId || !getUser(userId) || !q.code || q.error) return reply.redirect('/?github=error');
+  try {
+    const response = await fetch('https://github.com/login/oauth/access_token', {
+      method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json' },
+      body: JSON.stringify({ client_id: config.githubOAuthClientId, client_secret: config.githubOAuthClientSecret, code: q.code, redirect_uri: config.githubOAuthCallbackUrl }),
+      signal: AbortSignal.timeout(15000),
+      redirect: 'error',
+    });
+    const result = await response.json() as { access_token?: string; error?: string };
+    if (!response.ok || !result.access_token) throw new Error(result.error ?? 'GitHub token alınamadı');
+    const profileResponse = await fetch('https://api.github.com/user', {
+      headers: { authorization: 'Bearer ' + result.access_token, accept: 'application/vnd.github+json' },
+      signal: AbortSignal.timeout(15000),
+      redirect: 'error',
+    });
+    if (!profileResponse.ok) throw new Error('GitHub profili doğrulanamadı');
+    saveGithubToken(userId, result.access_token);
+    return reply.redirect('/?github=connected');
+  } catch (error) {
+    req.log.error(error);
+    return reply.redirect('/?github=error');
+  }
+});
+app.get('/auth/github/status', async (req) => {
+  try {
+    const profile = await githubProfile(uid(req));
+    return profile ? { connected: true, login: profile.login, htmlUrl: profile.html_url } : { connected: false };
+  } catch { removeGithubToken(uid(req)); return { connected: false, error: 'GitHub token geçersiz; yeniden bağlanın.' }; }
+});
+app.delete('/auth/github', async (req) => {
+  removeGithubToken(uid(req));
+  return { connected: false };
+});
+
+app.get('/me', async (req) => getUser(uid(req)));
+app.post('/auth/extension-token', {
+  preHandler: rateLimit('issue-extension-token', 10, 60 * 60 * 1000, 'Saatlik Chrome anahtarı oluşturma sınırına ulaşıldı.'),
+}, async (req, reply) => {
+  const body = req.body as { label?: unknown } | null;
+  const label = typeof body?.label === 'string' ? body.label.trim() : 'Chrome bağlantısı';
+  if (!label || label.length > 80) {
+    return reply.code(400).send({ error: 'INVALID_EXTENSION_LABEL', message: 'Chrome hesap adı 1-80 karakter olmalı.' });
+  }
+  const instanceId = randomUUID();
+  return {
+    token: signToken(uid(req), 'extension', 365 * 86400, { instanceId, label }),
+    instanceId,
+    label,
+  };
+});
+app.post('/auth/integration-token', {
+  preHandler: rateLimit('issue-integration-token', 10, 60 * 60 * 1000, 'Saatlik entegrasyon anahtarı oluşturma sınırına ulaşıldı.'),
+}, async (req) => ({ token: signToken(uid(req), 'integration', 90 * 86400) }));
+app.get('/providers', async (req) => listProviders(uid(req)));
+app.get('/provider-plugins', async () => ({
+  maxAgentsPerTask: 16,
+  accountProviders: AI_PROVIDERS,
+  plugins: [
+    { id: 'gemini', label: 'Google Gemini', protocol: 'google-generative-language' },
+    ...listProviderPlugins(),
+  ],
+}));
+
+app.get('/ai-accounts', async (req) => listAiAccounts(uid(req)));
+app.post('/ai-accounts', {
+  preHandler: rateLimit('create-ai-account', 10, 10 * 60 * 1000, 'Çok fazla AI hesabı ekleme isteği. Daha sonra tekrar dene.'),
+}, async (req, reply) => {
+  const body = req.body as { provider?: unknown; label?: unknown; apiKey?: unknown; model?: unknown } | null;
+  if (!body || !isAiProvider(body.provider) ||
+      typeof body.label !== 'string' || typeof body.apiKey !== 'string' ||
+      (body.model !== undefined && typeof body.model !== 'string')) {
+    return reply.code(400).send({
+      error: 'INVALID_AI_ACCOUNT',
+      message: 'Sağlayıcı, hesap adı ve API anahtarı gerekli. Desteklenenler: Gemini, Groq, OpenRouter, Mistral.',
+    });
+  }
+  try {
+    const account = createAiAccount(uid(req), body.provider, body.label, body.apiKey, body.model as string | undefined);
+    return reply.code(201).send(account);
+  } catch (error) {
+    return reply.code(400).send({ error: 'INVALID_AI_ACCOUNT', message: (error as Error).message });
+  }
+});
+app.delete('/ai-accounts/:id', async (req, reply) => {
+  const id = (req.params as any).id;
+  if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id)) {
+    return reply.code(400).send({ error: 'INVALID_AI_ACCOUNT_ID' });
+  }
+  return deleteAiAccount(uid(req), id)
+    ? { deleted: true }
+    : reply.code(404).send({ error: 'AI hesabı bulunamadı.' });
+});
+
+// ---- Sohbetler (cihazlar arası, kapatınca silinmez) ----
+app.post('/chats', async (req, reply) => {
+  const b = (req.body ?? {}) as { title?: string; repo?: string };
+  if (b.repo && !repoRe.test(b.repo)) return reply.code(400).send({ error: 'repo biçimi: sahip/depo' });
+  return createChat(uid(req), b.title, b.repo);
+});
+app.get('/chats', async (req) => listChats(uid(req)).map(c => ({ id: c.id, title: c.title, repo: c.repo, updatedAt: c.updatedAt })));
+app.get('/chats/:id', async (req, reply) => {
+  const c = getChat((req.params as any).id);
+  return c && c.userId === uid(req) ? c : reply.code(404).send({ error: 'Sohbet yok' });
+});
+app.get('/chats/:id/tasks', async (req, reply) => {
+  const c = getChat((req.params as any).id);
+  return c && c.userId === uid(req) ? tasksOfChat(c.id) : reply.code(404).send({ error: 'Sohbet yok' });
+});
+app.delete('/chats/:id', async (req, reply) => {
+  const c = getChat((req.params as any).id);
+  if (!c || c.userId !== uid(req)) return reply.code(404).send({ error: 'Sohbet yok' });
+  deleteChat(c.id); return { deleted: true };
+});
+
+function sharedTaskView(t: any) {
+  return {
+    id: t.id, chatId: t.chatId, mode: t.mode, prompt: t.prompt,
+    providers: t.providers, status: t.status, result: t.result,
+    error: t.error, events: t.events ?? [], createdAt: t.createdAt,
+    updatedAt: t.updatedAt, commit: t.commit, readOnly: t.readOnly,
+  };
+}
+async function assertSharedProjectAccess(chat: Chat, edit: boolean, autoCommit: boolean) {
+  if (!chat.repo) return;
+  const [owner, repo] = chat.repo.split('/');
+  const access = await getAccess(owner, repo, chat.userId);
+  if ((edit || autoCommit) && !access.canWrite) {
+    throw new Error('Proje sahibi bu GitHub deposuna yazma izni vermemiş. Dosya düzenleme/commit isteği reddedildi.');
+  }
+}
+function launchSharedTask(chat: Chat, input: {
+  prompt: string; providers: string[]; mode: Mode; manager?: string;
+  subtasks?: { provider: string; prompt: string }[];
+  edit: boolean; autoCommit: boolean; requesterName: string; shareId: string;
+}) {
+  const task = createTask({
+    chatId: chat.id, userId: chat.userId, mode: input.mode,
+    prompt: input.prompt, repo: chat.repo, providers: input.providers,
+    manager: input.manager,
+    historyLen: chat.messages.length, edit: input.edit || input.autoCommit,
+    autoCommit: input.autoCommit, peerQuestions: true, generalQuestions: false,
+    subtasks: (input.subtasks ?? []).map((sub, index) => ({
+      id: 's' + index, provider: sub.provider, prompt: sub.prompt, status: 'queued' as const,
+    })),
   });
   addMessage(chat, {
     role: 'user',
