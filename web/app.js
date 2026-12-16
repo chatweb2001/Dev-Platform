@@ -105,6 +105,17 @@ async function refreshProviders() {
       ${remove}
     </div>`;
   }).join('');
+  updateProviderCount();
+  $('#provs').querySelectorAll('input[name=prov]').forEach(input => {
+    input.addEventListener('change', () => {
+      if ($('#mode').value === 'single' && input.checked) {
+        $('#provs').querySelectorAll('input[name=prov]').forEach(other => {
+          if (other !== input) other.checked = false;
+        });
+      }
+      updateProviderCount();
+    });
+  });
   const manager = $('#mgr');
   const managerValue = manager.value;
   manager.innerHTML = '<option value="">Yönetici AI hesabını seç</option>' +
@@ -124,6 +135,25 @@ async function refreshProviders() {
     };
   });
 }
+
+function updateProviderCount() {
+  const selected = [...document.querySelectorAll('input[name=prov]:checked')];
+  const total = document.querySelectorAll('input[name=prov]').length;
+  const target = $('#providerCount');
+  if (target) target.textContent = selected.length
+    ? `· ${selected.length} / 16 seçili`
+    : `· ${total} bağlantı · seçim yap`;
+}
+$('#mode').addEventListener('change', () => {
+  const mode = $('#mode').value;
+  if (mode === 'single') {
+    const checked = [...document.querySelectorAll('input[name=prov]:checked')];
+    checked.slice(1).forEach(input => { input.checked = false; });
+  }
+  $('#mgr').classList.toggle('hide', mode !== 'manager');
+  updateProviderCount();
+});
+
 $('#ghBtn').onclick = async () => {
   try {
     if (githubConnected) {
