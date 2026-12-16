@@ -51,6 +51,10 @@ async function start() {
   if (chatId) await renderChat();
 }
 $('#outBtn').onclick = logout;
+$('#collabBtn').onclick = () => {
+  if (!chatId) { $('#err').textContent = 'Önce bir proje sohbeti aç veya oluştur.'; return; }
+  location.href = '/collaboration?chat=' + encodeURIComponent(chatId);
+};
 $('#extBtn').onclick = async () => {
   const label = prompt('Bu Chrome profilindeki AI hesabına bir ad ver. Örn: ChatGPT kişisel veya Claude iş. Her ayrı Chrome profili için ayrı anahtar oluştur.', 'Chrome AI hesabı');
   if (!label || !label.trim()) return;
@@ -217,9 +221,11 @@ $('#newChat').onclick = async () => {
 async function renderChat() {
   clearTimeout(timer);
   if (!chatId) {
+    $('#collabBtn').classList.add('hide');
     $('#msgs').innerHTML = '<p class="task">Sol taraftan bir sohbet seç veya yeni oluştur.</p>';
     return;
   }
+  $('#collabBtn').classList.remove('hide');
   const [chat, tasks] = await Promise.all([api('/chats/' + chatId), api(`/chats/${chatId}/tasks`)]);
   if (chat.repo && !$('#repo').value) $('#repo').value = chat.repo;
   const msgs = chat.messages.map(m => `<div class="m ${m.role}">${esc(m.content)}</div>`).join('');
