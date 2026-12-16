@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,9 +9,9 @@ import { randomUUID } from 'node:crypto';
 const dataDir = mkdtempSync(path.join(tmpdir(), 'dev-platform-collaboration-test-'));
 process.env.DATA_DIR = dataDir;
 const collaboration = await import('./collaboration.js');
+after(() => rmSync(dataDir, { recursive: true, force: true }));
 
-test('private invite tokens are hashed, permissions are enforced, and revocation is immediate', t => {
-  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+test('private invite tokens are hashed, permissions are enforced, and revocation is immediate', () => {
   const created = collaboration.createChatShare({
     chatId: 'chat-one', ownerId: 'owner-one', permissions: ['view', 'chat', 'ai'], expiresInHours: 24,
   });
