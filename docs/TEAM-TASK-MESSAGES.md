@@ -9,3 +9,8 @@ TEAM, SPLIT ve MANAGER görevlerinde sunucu her AI sağlayıcısına otomatik bi
 - Dosya yazma/silme için sunucunun mevcut `FILE_PROTOCOL` ve yol güvenlik doğrulaması geçerlidir.
 
 Bu özellik görev mesajını standartlaştırır; farklı Dev Platform kullanıcıları arasında ortak, davet bağlantısıyla açılan yeni bir sohbet odası oluşturmaz. Böyle bir oda ayrıca üye daveti, yetki kontrolü, iptal edilebilir bağlantı ve çok kullanıcılı mesaj saklama altyapısı gerektirir.
+
+
+## Kod ve eklenti çıktısı
+
+Tüm modlarda (SINGLE dahil) AI'ya kod kalitesi ve eklenti kuralları iletilir. Kod yanıtlarında dosya yolu ve eksiksiz dosya içeriği istenir; parça kodun tam dosya gibi sunulması yasaktır. Chrome eklentisi değişikliklerinde Manifest V3, izinler, background/content/popup dosyaları, token güvenliği, desteklenen site durumu ve test adımları özellikle kontrol edilir. Mevcut köprü ChatGPT, Claude, Gemini ve DeepSeek sitelerini hedefler; başka bir sitenin desteklendiği varsayılmaz.

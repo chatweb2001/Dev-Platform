@@ -30,6 +30,9 @@ test('team task message includes project, branch, real participant identities an
   assert.match(message, /DeepSeek \(deepseek-account\)/);
   assert.match(message, /https:\/\/dev\.example\.test\/\?chat=chat-456&task=task-123/);
   assert.match(message, /başka kullanıcılara otomatik erişim yetkisi vermez/);
+  assert.match(message, /eksiksiz kodu belirt/);
+  assert.match(message, /extension\/manifest.json/);
+  assert.match(message, /ChatGPT, Claude, Gemini ve DeepSeek/);
 });
 
 test('manager identity is labelled as manager and manager is not repeated as a worker', () => {
