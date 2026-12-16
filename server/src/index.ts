@@ -399,7 +399,9 @@ app.get('/share/:token', async (req, reply) => {
     permissionRequests: share.permissions.includes('ai') ? listSharePermissionRequests(chat.id, share.id) : [],
   };
 });
-app.post('/share/:token/join', async (req, reply) => {
+app.post('/share/:token/join', {
+  preHandler: rateLimit('share-join', 20, 10 * 60 * 1000, 'Davet bağlantısına çok sık katılım denendi. Biraz sonra tekrar dene.'),
+}, async (req, reply) => {
   const token = (req.headers.authorization ?? '').replace(/^Bearer /, '');
   const session = verifyToken(token);
   if (!session || session.kind !== 'session' || !getUser(session.uid)) {
@@ -431,7 +433,9 @@ app.get('/share/:token/messages', async (req, reply) => {
   if (!Number.isSafeInteger(after) || after < 0) return reply.code(400).send({ error: 'Mesaj imleci geçersiz.' });
   return { messages: listRoomMessages(share.chatId, after) };
 });
-app.post('/share/:token/messages', async (req, reply) => {
+app.post('/share/:token/messages', {
+  preHandler: rateLimit('share-message', 40, 5 * 60 * 1000, 'Çok fazla sohbet mesajı gönderildi. Biraz sonra tekrar dene.'),
+}, async (req, reply) => {
   const share = resolveChatShare((req.params as any).token);
   if (!share || !share.permissions.includes('chat')) return reply.code(403).send({ error: 'Bu davet bağlantısı sohbet yazma izni içermiyor.' });
   const body = req.body as { name?: unknown; content?: unknown } | null;
