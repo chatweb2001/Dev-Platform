@@ -81,6 +81,16 @@ async function runTask(id: string) {
   try {
     setExtra(t, await buildContext(t));
     t.result = await runMode(t, past.map(m => ({ role: m.role, content: m.content })));
+    if (t.waitingForPermission) {
+      t.status = 'waiting_permission';
+      if (chat) addMessage(chat, {
+        role: 'assistant',
+        content: t.result,
+        provider: 'İzin bekleniyor',
+      });
+      saveTask(t);
+      return;
+    }
     t.status = 'done';
     if (t.edit || t.autoCommit) {
       try { await applyResult(t); } catch (e) { t.error = `GitHub aktarımı başarısız: ${(e as Error).message}`; }

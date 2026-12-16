@@ -49,8 +49,25 @@ async function start() {
   await refreshProviders();
   await loadChats();
   if (chatId) await renderChat();
+
+  // After an invited collaborator signs in, return to the exact private project room.
+  const returnTo = new URLSearchParams(location.search).get('returnTo');
+  if (returnTo) {
+    try {
+      const target = new URL(returnTo, location.origin);
+      if (target.origin === location.origin &&
+          target.pathname === '/collaboration' &&
+          target.searchParams.has('share')) {
+        location.replace(target.href);
+      }
+    } catch { /* Ignore malformed return targets. */ }
+  }
 }
 $('#outBtn').onclick = logout;
+$('#collabBtn').onclick = () => {
+  if (!chatId) { $('#err').textContent = 'Önce bir proje sohbeti aç veya oluştur.'; return; }
+  location.href = '/collaboration?chat=' + encodeURIComponent(chatId);
+};
 $('#extBtn').onclick = async () => {
   const label = prompt('Bu Chrome profilindeki AI hesabına bir ad ver. Örn: ChatGPT kişisel veya Claude iş. Her ayrı Chrome profili için ayrı anahtar oluştur.', 'Chrome AI hesabı');
   if (!label || !label.trim()) return;
@@ -217,13 +234,15 @@ $('#newChat').onclick = async () => {
 async function renderChat() {
   clearTimeout(timer);
   if (!chatId) {
+    $('#collabBtn').classList.add('hide');
     $('#msgs').innerHTML = '<p class="task">Sol taraftan bir sohbet seç veya yeni oluştur.</p>';
     return;
   }
+  $('#collabBtn').classList.remove('hide');
   const [chat, tasks] = await Promise.all([api('/chats/' + chatId), api(`/chats/${chatId}/tasks`)]);
   if (chat.repo && !$('#repo').value) $('#repo').value = chat.repo;
   const msgs = chat.messages.map(m => `<div class="m ${m.role}">${esc(m.content)}</div>`).join('');
-  const running = tasks.filter(t => t.status === 'queued' || t.status === 'running');
+  const running = tasks.filter(t => t.status === 'queued' || t.status === 'running' || t.status === 'waiting_permission');
 
   const nameFor = id => {
     const item = [...document.querySelectorAll('input[name=prov]')].find(input => input.value === id);
@@ -269,7 +288,7 @@ async function renderChat() {
         <div class="agent-event-foot"><a href="${esc(chatUrl.toString())}">Bu görev sohbetini aç ↗</a></div>
       </article>`;
     }).join('');
-    const stateLabel = { queued: 'Sırada', running: 'Çalışıyor', done: 'Tamamlandı', failed: 'Başarısız' }[t.status] || t.status;
+    const stateLabel = { queued: 'Sırada', running: 'Çalışıyor', waiting_permission: 'İzin bekliyor', done: 'Tamamlandı', failed: 'Başarısız' }[t.status] || t.status;
     const modeLabel = { single: 'Tekli', team: 'Birlikte', split: 'Ayrı görevler', manager: 'Yönetici + çalışanlar' }[t.mode] || t.mode;
     const summary = `Görev ${modeLabel} · ${stateLabel}`;
     const manager = managerLabel

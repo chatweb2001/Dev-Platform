@@ -31,6 +31,7 @@ jobs:
         with:
           node-version: 22
       - run: node --check web/app.js
+      - run: node --check web/collaboration.js
       - run: node --check extension/background.js
       - run: node --check extension/content.js
       - run: node --check extension/popup.js
