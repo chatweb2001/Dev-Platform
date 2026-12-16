@@ -3,6 +3,7 @@ import { AI_PROVIDERS, getAiAccount, listAiAccounts, type AiAccount, type AiProv
 import { BRIDGE_SITES, listBridgeInstances, submitBridge, type BridgeSite } from './bridge.js';
 import { getProviderPlugin, listProviderPlugins } from './provider-plugins.js';
 import type { ChatMsg, Ctx, Provider } from './types.js';
+import { isShareMember, listShareMembers } from './collaboration.js';
 
 const ctxLine = (c: Ctx) =>
   [c.repo && `Bu görev GitHub deposu "${c.repo}" ile ilgili.`, c.topic && `Konu: ${c.topic}.`].filter(Boolean).join(' ');
@@ -74,7 +75,7 @@ function accountProvider(account: AiAccount): Provider {
   return openaiCompat(id, label, plugin.baseUrl, model, key);
 }
 
-function bridge(site: BridgeSite, instanceId: string, instanceLabel: string): Provider {
+function bridge(site: BridgeSite, instanceId: string, instanceLabel: string, bridgeUserId?: string): Provider {
   const id = `web:${site}:${instanceId}`;
   return {
     id,
@@ -111,7 +112,7 @@ const builtInApi: Provider[] = [
   }),
 ];
 
-export const listProviders = (userId?: string) => {
+export const listProviders = (userId?: string, shareId?: string) => {
   const api = builtInApi.map(p => ({
     id: p.id, label: p.label, kind: p.kind, connected: false,
     available: p.available(),
@@ -147,7 +148,24 @@ export const listProviders = (userId?: string) => {
       accountId: instance.instanceId,
     }));
   });
-  return [...api, ...savedAccounts, ...web];
+  const sharedWeb = userId && shareId
+    ? listShareMembers(shareId).flatMap(member =>
+        listBridgeInstances(member.userId).flatMap(instance =>
+          instance.sites.map(site => ({
+            id: `web-member:${shareId}:${member.userId}:${site}:${instance.instanceId}`,
+            label: `${siteLabels[site]} · ${instance.label} · ${member.name}`,
+            kind: 'bridge' as const,
+            connected: true,
+            available: true,
+            siteUrl: siteUrls[site],
+            accountId: instance.instanceId,
+            memberId: member.userId,
+            memberName: member.name,
+          })),
+        ),
+      )
+    : [];
+  return [...api, ...savedAccounts, ...web, ...sharedWeb];
 };
 
 export const getProvider = (id: string, userId?: string): Provider | undefined => {
@@ -159,6 +177,19 @@ export const getProvider = (id: string, userId?: string): Provider | undefined =
   if (apiMatch && (AI_PROVIDERS as readonly string[]).includes(apiMatch[1])) {
     const account = getAiAccount(userId, apiMatch[2]);
     if (account && account.provider === apiMatch[1]) return accountProvider(account);
+  }
+
+  const memberBridgeMatch = /^web-member:([a-f0-9-]{36}):([a-f0-9-]{36}):(chatgpt|claude|gemini|deepseek):(legacy|[a-f0-9-]{36})$/i.exec(id);
+  if (memberBridgeMatch) {
+    const shareId = memberBridgeMatch[1];
+    const memberUserId = memberBridgeMatch[2];
+    const site = memberBridgeMatch[3] as BridgeSite;
+    const instanceId = memberBridgeMatch[4];
+    if (isShareMember(shareId, memberUserId)) {
+      const instance = listBridgeInstances(memberUserId).find(item =>
+        item.instanceId === instanceId && item.sites.includes(site));
+      if (instance) return bridge(site, instanceId, instance.label, memberUserId);
+    }
   }
 
   const bridgeMatch = /^web:(chatgpt|claude|gemini|deepseek):(legacy|[a-f0-9-]{36})$/i.exec(id);
