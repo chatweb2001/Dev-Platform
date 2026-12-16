@@ -248,7 +248,15 @@ app.post('/chats/:id/tasks', {
   }
   if (typeof clientRequestId === 'string') {
     const existing = findTaskByClientRequest(uid(req), chat.id, clientRequestId);
-    if (existing) return reply.code(202).send(existing);
+    if (existing) {
+      // Recover an in-memory task if the previous attempt failed while
+      // persisting it, and make sure queued work is actually scheduled.
+      if (existing.status === 'queued') {
+        flushStore();
+        enqueue(existing.id);
+      }
+      return reply.code(202).send(existing);
+    }
   }
   const providerId = (value: unknown): value is string =>
     typeof value === 'string' && /^[a-z][a-z0-9:_-]{0,79}$/i.test(value);
