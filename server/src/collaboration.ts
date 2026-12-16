@@ -61,7 +61,7 @@ export function createChatShare(input: {
   permissions?: SharePermission[]; expiresInHours?: number;
 }) {
   const allowed = new Set<SharePermission>(['view', 'chat', 'ai']);
-  const permissions = [...new Set(input.permissions ?? ['view', 'chat'])];
+  const permissions: SharePermission[] = [...new Set<SharePermission>(input.permissions ?? ['view', 'chat'])];
   if (!permissions.length || permissions.some(p => !allowed.has(p))) throw new Error('Paylaşım izinleri geçersiz.');
   if (!permissions.includes('view')) permissions.unshift('view');
   const hours = input.expiresInHours ?? 168;
