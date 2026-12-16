@@ -36,6 +36,16 @@ await app.register(cors, {
 const safe = /^[\w.-]+$/;
 const repoRe = /^[\w.-]+\/[\w.-]+$/;
 const uid = (req: any) => req.uid as string;
+function sharedBrowserProviders(ownerId: string, shareId: string) {
+  // Shared project links may use Chrome bridge sessions explicitly attached
+  // by the owner or signed-in project members. Never expose owner's API keys
+  // or saved API accounts to an invite-link participant.
+  return listProviders(ownerId, shareId).filter(provider =>
+    provider.available && provider.kind === 'bridge' &&
+    (/^web:(chatgpt|claude|gemini|deepseek):(legacy|[a-f0-9-]{36})$/i.test(provider.id) ||
+     /^web-member:[a-f0-9-]{36}:[a-f0-9-]{36}:(chatgpt|claude|gemini|deepseek):(legacy|[a-f0-9-]{36})$/i.test(provider.id))
+  );
+}
 const bridgeInstanceId = (req: any) => req.bridgeInstanceId as string;
 const SESSION = 30 * 86400;
 
@@ -420,7 +430,7 @@ app.post('/share/:token/join', {
       joined: true,
       member,
       members: listShareMembers(share.id),
-      providers: chat ? listProviders(chat.userId, share.id).filter(p => p.available) : [],
+      providers: chat ? sharedBrowserProviders(chat.userId, share.id) : [],
     };
   } catch (error) {
     return reply.code(400).send({ error: (error as Error).message });
@@ -544,7 +554,7 @@ app.post('/share/:token/tasks', {
       return reply.code(400).send({ error: 'Yönetici modunda yönetici AI ve en az bir çalışan AI seçilmeli.' });
     providers = allProviders.filter(id => id !== manager);
   }
-  const available = listProviders(chat.userId, share.id);
+  const available = sharedBrowserProviders(chat.userId, share.id);
   const unavailable = allProviders.filter(id => !available.some(p => p.id === id && p.available));
   if (unavailable.length) return reply.code(409).send({ error: 'Proje sahibinin seçilen AI bağlantılarından bazıları hazır değil.', unavailable });
   const capability = autoCommit ? 'github.commit' : edit ? 'project.edit' : 'ai.run';
