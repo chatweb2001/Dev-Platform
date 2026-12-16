@@ -75,7 +75,6 @@ async function loadData() {
     state.messages = data.messages || [];
     state.permissionRequests = data.permissionRequests || [];
     state.providers = [];
-    state.memberJoined = false;
     state.tasks = [];
     state.permissionRequests = [];
     if (state.share.permissions.includes('ai') && sessionToken) {
