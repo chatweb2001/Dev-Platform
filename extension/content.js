@@ -38,8 +38,8 @@ function readInput(el) {
 }
 
 const normalizeText = value => String(value ?? '')
-  .replace(/\\u00a0/g, ' ')
-  .replace(/\\r\\n/g, '\\n')
+  .replace(/\u00a0/g, ' ')
+  .replace(/\r\n/g, '\n')
   .trim();
 
 function setInput(el, text) {
