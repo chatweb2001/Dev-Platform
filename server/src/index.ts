@@ -19,7 +19,7 @@ import {
   addRoomMessage, attachPermissionTask, createAiPermissionRequest, createChatShare,
   decideAiPermissionRequest, getAiPermissionRequest, hasPermanentAiGrant,
   listAiPermissionRequests, listChatShares, listRoomMessages, listSharePermissionRequests,
-  resolveChatShare, revokeChatShare,
+  resolveChatShare, revokeChatShare, joinChatShare, listShareMembers,
 } from './collaboration.js';
 
 const app = Fastify({ logger: true, bodyLimit: 2 * 1024 * 1024 });
@@ -252,11 +252,12 @@ async function assertSharedProjectAccess(chat: Chat, edit: boolean, autoCommit: 
 function launchSharedTask(chat: Chat, input: {
   prompt: string; providers: string[]; mode: Mode; manager?: string;
   subtasks?: { provider: string; prompt: string }[];
-  edit: boolean; autoCommit: boolean; requesterName: string; shareId: string;
+  edit: boolean; autoCommit: boolean; requesterName: string; shareId: string; capability: string;
 }) {
   const task = createTask({
     chatId: chat.id, userId: chat.userId, mode: input.mode,
     shareId: input.shareId, requesterName: input.requesterName,
+    approvedCapabilities: [input.capability],
     prompt: input.prompt, repo: chat.repo, providers: input.providers,
     manager: input.manager,
     historyLen: chat.messages.length, edit: input.edit || input.autoCommit,
@@ -392,7 +393,7 @@ app.get('/share/:token', async (req, reply) => {
     chat: { id: chat.id, title: chat.title, repo: chat.repo },
     share: { id: share.id, label: share.label, permissions: share.permissions, expiresAt: share.expiresAt },
     messages: listRoomMessages(chat.id),
-    providers: listProviders(chat.userId).filter(p => p.available).map(p => ({ id: p.id, label: p.label, kind: p.kind })),
+    providers: listProviders(chat.userId, share.id).filter(p => p.available).map(p => ({ id: p.id, label: p.label, kind: p.kind })),
     permissionRequests: listSharePermissionRequests(chat.id, share.id),
   };
 });
@@ -420,8 +421,7 @@ app.post('/share/:token/messages', async (req, reply) => {
 app.get('/share/:token/tasks', async (req, reply) => {
   const share = resolveChatShare((req.params as any).token);
   if (!share || !share.permissions.includes('ai')) return reply.code(403).send({ error: 'Bu davet bağlantısı AI erişimi içermiyor.' });
-  const taskIds = new Set(listSharePermissionRequests(share.chatId, share.id).map(r => r.taskId).filter(Boolean));
-  const tasks = tasksOfChat(share.chatId).filter(t => taskIds.has(t.id)).map(sharedTaskView);
+  const tasks = tasksOfChat(share.chatId).filter(t => t.shareId === share.id).map(sharedTaskView);
   return { tasks, permissionRequests: listSharePermissionRequests(share.chatId, share.id) };
 });
 function parseOwnerPermissionPrompt(value: string) {
@@ -507,7 +507,7 @@ app.post('/share/:token/tasks', {
       return reply.code(400).send({ error: 'Yönetici modunda yönetici AI ve en az bir çalışan AI seçilmeli.' });
     providers = allProviders.filter(id => id !== manager);
   }
-  const available = listProviders(chat.userId);
+  const available = listProviders(chat.userId, share.id);
   const unavailable = allProviders.filter(id => !available.some(p => p.id === id && p.available));
   if (unavailable.length) return reply.code(409).send({ error: 'Proje sahibinin seçilen AI bağlantılarından bazıları hazır değil.', unavailable });
   const capability = autoCommit ? 'github.commit' : edit ? 'project.edit' : 'ai.run';
@@ -520,12 +520,12 @@ app.post('/share/:token/tasks', {
   try {
     await assertSharedProjectAccess(chat, edit, autoCommit);
     if (hasPermanentAiGrant(share.id, capability)) {
-      const request = createAiPermissionRequest(requestInput);
-      const choice = request.choices.find(item => item.effect === 'always')!;
-      const decision = decideAiPermissionRequest(request.id, chat.id, chat.userId, choice.id)!;
-      const task = launchSharedTask(chat, request);
-      attachPermissionTask(request.id, task.id);
-      return reply.code(202).send({ status: 'started', effect: decision.effect, task: sharedTaskView(task) });
+      const task = launchSharedTask(chat, requestInput);
+      addRoomMessage({
+        chatId: chat.id, senderId: 'system', senderName: 'Dev Platform',
+        senderRole: 'system', content: 'Bu işlem için daha önce verilen kalıcı izin kullanıldı.',
+      });
+      return reply.code(202).send({ status: 'started', effect: 'always', task: sharedTaskView(task) });
     }
     const request = createAiPermissionRequest(requestInput);
     addRoomMessage({
@@ -1166,6 +1166,8 @@ app.post('/chats/:id/tasks', {
     chatId: chat.id,
     userId: chat.userId,
     mode,
+    shareId: 'owner:' + chat.id,
+    requesterName: getUser(uid(req))?.name ?? 'Proje sahibi',
     prompt,
     repo: repoValue,
     branch: branchValue || undefined,
