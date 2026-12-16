@@ -12,11 +12,11 @@ import { firstApiProvider, listProviders } from './providers.js';
 import { AI_PROVIDERS, createAiAccount, deleteAiAccount, isAiProvider, listAiAccounts } from './ai-credentials.js';
 import { listProviderPlugins } from './provider-plugins.js';
 import { enqueue, resumeUnfinished } from './queue.js';
-import { addMessage, createChat, createTask, deleteChat, findTaskByClientRequest, flushStore, getChat, getTask, getUser, listChats, tasksOfChat, upsertUser } from './store.js';
+import { addMessage, createChat, createTask, deleteChat, findTaskByClientRequest, flushStore, getChat, getTask, getUser, listChats, saveTask, tasksOfChat, upsertUser } from './store.js';
 import type { Chat, Mode } from './types.js';
 import { removeGithubToken, saveGithubToken } from './credentials.js';
 import {
-  addRoomMessage, attachPermissionTask, createAiPermissionRequest, createChatShare,
+  addRoomMessage, createAiPermissionRequest, createChatShare,
   decideAiPermissionRequest, getAiPermissionRequest, hasPermanentAiGrant,
   listAiPermissionRequests, listChatShares, listRoomMessages, listSharePermissionRequests,
   resolveChatShare, revokeChatShare, joinChatShare, listShareMembers, isShareMember,
@@ -368,9 +368,16 @@ app.post('/chats/:id/permissions/:requestId/decision', async (req, reply) => {
   const decision = decideAiPermissionRequest(requestId, chat.id, uid(req), body.choiceId);
   if (!decision) return reply.code(409).send({ error: 'İzin isteği başka bir işlem tarafından yanıtlandı.' });
   if (decision.effect === 'deny') {
+    const waitingTask = pending.taskId ? getTask(pending.taskId) : undefined;
+    if (waitingTask?.waitingForPermission) {
+      waitingTask.waitingForPermission = false;
+      waitingTask.status = 'failed';
+      waitingTask.error = 'Proje sahibi izin isteğini reddetti: ' + choice.label;
+      saveTask(waitingTask);
+    }
     addRoomMessage({
       chatId: chat.id, senderId: 'system', senderName: 'Dev Platform',
-      senderRole: 'system', content: pending.requesterName + ' tarafından istenen AI görevi reddedildi.',
+      senderRole: 'system', content: pending.requesterName + ' tarafından istenen AI görevi reddedildi: ' + choice.label,
     });
     return { status: 'denied' };
   }
@@ -381,7 +388,13 @@ app.post('/chats/:id/permissions/:requestId/decision', async (req, reply) => {
       prompt: pending.prompt + '\n\nProje sahibinin izin seçimi: ' + selectedChoice.label +
         '. Bu seçimin kapsamına sadık kal; daha geniş yetki varsayma.',
     });
-    attachPermissionTask(pending.id, task.id);
+    const waitingTask = pending.taskId ? getTask(pending.taskId) : undefined;
+    if (waitingTask?.waitingForPermission) {
+      waitingTask.waitingForPermission = false;
+      waitingTask.status = 'done';
+      waitingTask.result = 'İzin verildi. Devam görevi: ' + task.id.slice(0, 8) + ' · ' + selectedChoice.label;
+      saveTask(waitingTask);
+    }
     addRoomMessage({
       chatId: chat.id, senderId: 'system', senderName: 'Dev Platform',
       senderRole: 'system',
