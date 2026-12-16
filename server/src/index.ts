@@ -413,6 +413,34 @@ app.get('/share/:token/tasks', async (req, reply) => {
   const tasks = tasksOfChat(share.chatId).filter(t => taskIds.has(t.id)).map(sharedTaskView);
   return { tasks, permissionRequests: listSharePermissionRequests(share.chatId, share.id) };
 });
+function parseOwnerPermissionPrompt(value: string) {
+  const match = value.match(/\\[\\[ASK_OWNER\\]\\]([\\s\\S]*?)\\[\\[\\/ASK_OWNER\\]\\]/);
+  if (!match) return { prompt: value.trim(), question: value.trim(), choices: undefined as any };
+  let payload: any;
+  try { payload = JSON.parse(match[1].trim()); }
+  catch { throw new Error('ASK_OWNER bloğundaki JSON okunamadı.'); }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
+      typeof payload.question !== 'string' || !payload.question.trim() || payload.question.length > 4000 ||
+      !Array.isArray(payload.choices) || payload.choices.length < 1 || payload.choices.length > 12) {
+    throw new Error('ASK_OWNER için soru ve 1-12 seçenek gerekli.');
+  }
+  const choices = payload.choices.map((choice: any, index: number) => ({
+    id: typeof choice?.id === 'string' && /^[a-z0-9_-]{1,32}$/.test(choice.id)
+      ? choice.id : 'choice-' + (index + 1),
+    label: typeof choice?.label === 'string' ? choice.label : '',
+    effect: choice?.effect,
+  }));
+  if (choices.some((choice: any) => !choice.label.trim() || choice.label.length > 80 ||
+      !['once', 'always', 'deny'].includes(choice.effect)) ||
+      new Set(choices.map((choice: any) => choice.id)).size !== choices.length) {
+    throw new Error('ASK_OWNER seçeneklerinde benzersiz kimlik, görünen metin ve once/always/deny etkisi gerekli.');
+  }
+  const surroundingPrompt = (value.slice(0, match.index) + value.slice((match.index ?? 0) + match[0].length)).trim();
+  const taskPrompt = surroundingPrompt || (typeof payload.task === 'string' ? payload.task.trim() : '') ||
+    'Proje sahibinin seçtiği izin seçeneğine göre şu işlemi gerçekleştir: ' + payload.question.trim();
+  return { prompt: taskPrompt, question: payload.question.trim(), choices };
+}
+
 app.post('/share/:token/tasks', {
   preHandler: rateLimit('shared-ai-request', 10, 10 * 60 * 1000, 'Çok fazla AI isteği. Biraz sonra tekrar dene.'),
 }, async (req, reply) => {
@@ -424,7 +452,11 @@ app.post('/share/:token/tasks', {
     name?: unknown; prompt?: unknown; providers?: unknown; mode?: unknown;
     manager?: unknown; edit?: unknown; autoCommit?: unknown;
   } | null;
-  const prompt = typeof body?.prompt === 'string' ? body.prompt.trim() : '';
+  const rawPrompt = typeof body?.prompt === 'string' ? body.prompt.trim() : '';
+  let permissionData: ReturnType<typeof parseOwnerPermissionPrompt>;
+  try { permissionData = parseOwnerPermissionPrompt(rawPrompt); }
+  catch (error) { return reply.code(400).send({ error: (error as Error).message }); }
+  const prompt = permissionData.prompt;
   const selected = body?.providers;
   const mode = body?.mode ?? 'team';
   const edit = body?.edit === true;
@@ -456,7 +488,8 @@ app.post('/share/:token/tasks', {
   const capability = autoCommit ? 'github.commit' : edit ? 'project.edit' : 'ai.run';
   const requestInput = {
     chatId: chat.id, ownerId: chat.userId, shareId: share.id,
-    requesterId: 'share:' + share.id, requesterName, prompt, providers,
+    requesterId: 'share:' + share.id, requesterName, prompt,
+    question: permissionData.question, choices: permissionData.choices, providers,
     mode: mode as Mode, manager, subtasks, capability, edit, autoCommit,
   };
   try {
@@ -472,7 +505,7 @@ app.post('/share/:token/tasks', {
     const request = createAiPermissionRequest(requestInput);
     addRoomMessage({
       chatId: chat.id, senderId: 'share:' + share.id, senderName: requesterName,
-      senderRole: 'guest', content: 'AI izin isteği: ' + prompt,
+      senderRole: 'guest', content: 'İzin sorusu: ' + permissionData.question,
     });
     return reply.code(202).send({ status: 'approval_required', request });
   } catch (error) {
