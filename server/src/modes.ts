@@ -52,7 +52,7 @@ function post(
       senderName: event.senderLabel,
       senderRole: 'ai',
       content: (kind === 'question' ? 'Soru' : kind === 'answer' ? 'Yanıt' : 'Mesaj') +
-        recipient + '\\n' + content.slice(0, 10000),
+        recipient + '\n' + content.slice(0, 10000),
     });
   }
   return event;
@@ -122,10 +122,10 @@ function extractPeerQuestions(text: string) {
 }
 
 function cleanPeerTags(text: string) {
-  return text.replace(peerTag, '').replace(/\n{3,}/g, '\n\n').trim();
+  return text.replace(/\[\[ASK_OWNER\]\][\s\S]*?\[\[\/ASK_OWNER\]\]/g, '').trim();
 }
 function cleanOwnerPermission(text: string) {
-  return text.replace(/\\[\\[ASK_OWNER\\]\\][\\s\\S]*?\\[\\[\\/ASK_OWNER\\]\\]/g, '').trim();
+  return text.replace(/\[\[ASK_OWNER\]\][\s\S]*?\[\[\/ASK_OWNER\]\]/g, '').trim();
 }
 
 function extractOwnerPermission(text: string) {
@@ -182,7 +182,7 @@ async function askCollaboratively(
           'Onaylanmış görev: ' + approvedTask,
           'Bu onay yalnızca ' + ownerRequest.capability + ' işlem türünü kapsar.',
           'ASK_OWNER bloğu üretme. Yetki kapsamını genişletmeden onaylanan işi gerçekleştir ve sonucu bildir.',
-        ].join('\\n\\n'), history);
+        ].join('\n\n'), history);
         result = cleanOwnerPermission(continued);
         post(t, 'message', provider, result || 'Onaylanan işlem tamamlandı.');
         return result;
