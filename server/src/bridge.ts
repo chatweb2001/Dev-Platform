@@ -129,6 +129,10 @@ export function pullBridge(userId: string, instanceId: string, sites: string[]) 
 }
 
 export function pushBridge(userId: string, instanceId: string, id: string, text: string, error?: string): boolean {
+  const now = Date.now();
+  for (const [completedId, completed] of completedJobs) {
+    if (completed.expiresAt <= now) completedJobs.delete(completedId);
+  }
   const job = jobs.get(id);
   if (!job) {
     // A retry after a successful push is harmless (for example, if the
