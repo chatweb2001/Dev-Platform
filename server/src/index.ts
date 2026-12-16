@@ -12,7 +12,7 @@ import { firstApiProvider, listProviders } from './providers.js';
 import { AI_PROVIDERS, createAiAccount, deleteAiAccount, isAiProvider, listAiAccounts } from './ai-credentials.js';
 import { listProviderPlugins } from './provider-plugins.js';
 import { enqueue, resumeUnfinished } from './queue.js';
-import { addMessage, createChat, createTask, deleteChat, flushStore, getChat, getTask, getUser, listChats, tasksOfChat, upsertUser } from './store.js';
+import { addMessage, createChat, createTask, deleteChat, findTaskByClientRequest, flushStore, getChat, getTask, getUser, listChats, tasksOfChat, upsertUser } from './store.js';
 import type { Mode } from './types.js';
 import { removeGithubToken, saveGithubToken } from './credentials.js';
 
@@ -241,6 +241,15 @@ app.post('/chats/:id/tasks', {
     return reply.code(400).send({ error: 'INVALID_MODE', message: 'Çalışma modunu seç: Tekli, Birlikte, Farklı görevler veya Yönetici.' });
   }
   const mode = raw.mode as Mode;
+  const clientRequestId = raw.clientRequestId;
+  if (clientRequestId !== undefined &&
+      (typeof clientRequestId !== 'string' || !/^[0-9a-f-]{36}$/i.test(clientRequestId))) {
+    return reply.code(400).send({ error: 'INVALID_CLIENT_REQUEST_ID', message: 'Gönderim kimliği geçersiz.' });
+  }
+  if (typeof clientRequestId === 'string') {
+    const existing = findTaskByClientRequest(uid(req), chat.id, clientRequestId);
+    if (existing) return reply.code(202).send(existing);
+  }
   const providerId = (value: unknown): value is string =>
     typeof value === 'string' && /^[a-z][a-z0-9:_-]{0,79}$/i.test(value);
 
@@ -377,6 +386,7 @@ app.post('/chats/:id/tasks', {
     files: raw.files as string[] | undefined,
     edit: raw.edit === true || raw.autoCommit === true,
     autoCommit: raw.autoCommit === true,
+    clientRequestId: typeof clientRequestId === 'string' ? clientRequestId : undefined,
     peerQuestions: raw.peerQuestions !== false,
     generalQuestions: raw.generalQuestions === true,
     subtasks: mode === 'split'
@@ -390,6 +400,9 @@ app.post('/chats/:id/tasks', {
   });
 
   addMessage(chat, { role: 'user', content: prompt });
+  // A 202 response means both the task and its user message are on disk.
+  // Do not acknowledge a task that only exists in the debounce buffer.
+  flushStore();
   enqueue(task.id);
   return reply.code(202).send(task);
 });
