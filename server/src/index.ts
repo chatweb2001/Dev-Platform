@@ -283,6 +283,7 @@ app.get('/chats/:id/collaboration', async (req, reply) => {
     messages: listRoomMessages(chat.id),
     shares: listChatShares(chat.id, uid(req)),
     permissionRequests: listAiPermissionRequests(chat.id),
+    tasks: tasksOfChat(chat.id).map(sharedTaskView),
   };
 });
 app.post('/chats/:id/room/messages', async (req, reply) => {
@@ -376,6 +377,7 @@ app.get('/share/:token', async (req, reply) => {
     chat: { id: chat.id, title: chat.title, repo: chat.repo },
     share: { id: share.id, label: share.label, permissions: share.permissions, expiresAt: share.expiresAt },
     messages: listRoomMessages(chat.id),
+    providers: listProviders(chat.userId).filter(p => p.available).map(p => ({ id: p.id, label: p.label, kind: p.kind })),
     permissionRequests: listSharePermissionRequests(chat.id, share.id),
   };
 });
@@ -434,11 +436,18 @@ app.post('/share/:token/tasks', {
   try {
     await assertSharedProjectAccess(chat, edit, autoCommit);
     if (hasPermanentAiGrant(share.id, capability)) {
-      const task = launchSharedTask(chat, {
-        prompt, providers, mode: mode as 'single' | 'team', edit, autoCommit,
-        requesterName, shareId: share.id,
+      // Keep an approval/task record even for remembered permission so the
+      // invited participant can see this task and its live response history.
+      const request = createAiPermissionRequest({
+        chatId: chat.id, ownerId: chat.userId, shareId: share.id,
+        requesterId: 'share:' + share.id, requesterName, prompt, providers,
+        mode: mode as 'single' | 'team', capability, edit, autoCommit,
       });
-      return reply.code(202).send({ status: 'started', task: sharedTaskView(task) });
+      const choice = request.choices.find(item => item.effect === 'always')!;
+      const decision = decideAiPermissionRequest(request.id, chat.id, chat.userId, choice.id)!;
+      const task = launchSharedTask(chat, request);
+      attachPermissionTask(request.id, task.id);
+      return reply.code(202).send({ status: 'started', effect: decision.effect, task: sharedTaskView(task) });
     }
     const request = createAiPermissionRequest({
       chatId: chat.id, ownerId: chat.userId, shareId: share.id,
