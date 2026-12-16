@@ -1,6 +1,8 @@
 // AI çalışma kipleri ve görev içi, kayıtlı takım konuşması.
 import { randomUUID } from 'node:crypto';
 import { FILE_PROTOCOL } from './changes.js';
+import { config } from './config.js';
+import { buildTaskMessage } from './task-message.js';
 import { getProvider } from './providers.js';
 import { addTaskEvent, saveTask } from './store.js';
 import type { ChatMsg, SubTask, Task, TaskEventScope, TaskSpeakerRole } from './types.js';
@@ -46,6 +48,12 @@ function post(
 function collaborationInstructions(t: Task, currentProvider: string) {
   const choices = participants(t).filter(id => id !== currentProvider);
   return [
+    t.mode === 'single' ? '' : buildTaskMessage(
+      t,
+      currentProvider,
+      id => providerLabel(id, t),
+      config.webOrigins[0] ?? `http://localhost:${config.port}`,
+    ),
     'DEV PLATFORM TAKIM MESAJI PROTOKOLÜ:',
     t.peerQuestions === false
       ? 'Bu görevde AI-AI mesajlaşması kullanıcı tarafından kapatıldı. Takım arkadaşlarına soru gönderme; tek başına çalış.'
