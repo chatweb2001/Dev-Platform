@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handleMcpMessage, isMcpOriginAllowed, mcpTools, MCP_PROTOCOL_VERSION } from './mcp.js';
+import { handleMcpMessage, isMcpOriginAllowed, mcpTools, MCP_PROTOCOL_VERSION, validateMcpHttpRequest } from './mcp.js';
 
 test('MCP initialize advertises tool capability and server identity', async () => {
   const result = await handleMcpMessage('user-1', { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: MCP_PROTOCOL_VERSION } });
