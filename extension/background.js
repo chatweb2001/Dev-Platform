@@ -19,7 +19,7 @@ chrome.runtime.onMessage.addListener((m, _s, send) => { if (m?.type === 'pollNow
 const cfg = () => chrome.storage.local.get({ server: '', token: '', sites: Object.keys(SITES), googleLogin: true });
 const badge = t => chrome.action.setBadgeText({ text: t });
 
-async function api(path, opt = {}) {
+async function api(path, opt = {}, timeoutMs = 15000) {
   const { server, token } = await cfg();
   if (!server || !token) throw new Error('Önce Dev Platform sunucu adresini ve Chrome anahtarını ayarla.');
   const headers = { ...(opt.headers || {}), authorization: 'Bearer ' + token };
@@ -30,7 +30,7 @@ async function api(path, opt = {}) {
     headers,
     cache: 'no-store',
     credentials: 'omit',
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
 
   if (!response.ok && response.status !== 204) {
@@ -71,7 +71,7 @@ async function poll() {
         const availableSites = sites.filter(site => SITES[site] && !inFlightSites.has(site));
         if (!availableSites.length) break;
 
-        const r = await api('/bridge/pull?sites=' + encodeURIComponent(availableSites.join(',')));
+        const r = await api('/bridge/pull?sites=' + encodeURIComponent(availableSites.join(',')) + '&waitMs=20000', {}, 25000);
         if (r.status !== 200) break;
         const job = await r.json();
         if (!availableSites.includes(job.site) || inFlightSites.has(job.site)) {
