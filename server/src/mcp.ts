@@ -105,6 +105,12 @@ export function validateMcpHttpRequest(message: unknown, headers: McpHttpHeaders
   if (!version && method === 'initialize' && params.protocolVersion === '2025-03-26') return null;
 
   const meta = isRecord(params._meta) ? params._meta : {};
+  // 2025-03-26 predates both per-request metadata and the version header.
+  // Its later POST calls therefore carry neither; current requests always carry _meta.
+  if (!version && method !== 'server/discover' &&
+      meta['io.modelcontextprotocol/protocolVersion'] === undefined &&
+      (method !== 'initialize' || params.protocolVersion === '2025-03-26')) return null;
+
   const requested = version || (typeof meta['io.modelcontextprotocol/protocolVersion'] === 'string'
     ? meta['io.modelcontextprotocol/protocolVersion'] as string
     : typeof params.protocolVersion === 'string' ? params.protocolVersion : '');
