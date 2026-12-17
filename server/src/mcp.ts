@@ -76,6 +76,12 @@ export function validateMcpHttpRequest(message: unknown, headers: McpHttpHeaders
     return transportError(message, 406, 'MCP istemcisi Accept başlığında application/json ve text/event-stream türlerini birlikte belirtmeli.');
   }
 
+  const meta = isRecord(params._meta) ? params._meta : {};
+  const bodyVersion = meta['io.modelcontextprotocol/protocolVersion'];
+  if (version && typeof bodyVersion === 'string' && bodyVersion !== version) {
+    return transportError(message, 400, 'MCP-Protocol-Version başlığı JSON-RPC _meta sürümüyle eşleşmiyor.');
+  }
+
   if (version === MCP_PROTOCOL_VERSION) {
     const meta = isRecord(params._meta) ? params._meta : {};
     if (meta['io.modelcontextprotocol/protocolVersion'] !== version) {
