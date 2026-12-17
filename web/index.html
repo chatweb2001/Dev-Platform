@@ -177,8 +177,7 @@
     padding:8px 10px;
     color:#9ea8bd;
     border:1px solid transparent;
-    border-radius:10px;
-    cursor:pointer;
+    border-radius:10px;    cursor:pointer;
     transition:background .15s ease, border-color .15s ease, color .15s ease;
   }
   .chat span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -295,7 +294,7 @@
     outline:none;
   }
   #mode { min-width:180px; }
-  #repo { flex:1 1 210px; }
+  #repo { flex:1 1 210px; } #githubAccount { flex:0 1 190px; }
   #topic { flex:0 1 155px; }
   #files { flex:1 1 190px; }
   .provider-heading {
@@ -357,8 +356,7 @@
   #send button.p { min-width:112px; padding:10px 16px; border-radius:11px; }
 
   dialog {
-    width:min(440px,calc(100% - 28px)); padding:22px; color:var(--text);
-    border:1px solid var(--line-strong); border-radius:18px;
+    width:min(440px,calc(100% - 28px)); padding:22px; color:var(--text);    border:1px solid var(--line-strong); border-radius:18px;
     background:#151b29; box-shadow:var(--shadow);
   }
   dialog::backdrop { background:rgba(0,0,0,.68); backdrop-filter:blur(4px); }
@@ -475,7 +473,7 @@
   .field, input, select, textarea { color:#eee; border-color:#393939; background:#181818; border-radius:9px; }
   input:focus, select:focus, textarea:focus { border-color:#888; background:#1d1d1d; box-shadow:0 0 0 3px rgba(255,255,255,.06); }
   #mode { min-width:158px; flex:0 0 auto; }
-  #repo { flex:1 1 190px; } #topic { flex:0 1 140px; } #files { flex:1 1 170px; }
+  #repo { flex:1 1 190px; } #githubAccount { flex:0 1 170px; } #topic { flex:0 1 140px; } #files { flex:1 1 170px; }
   .provider-heading { color:#eee; font-size:11px; }
   .provider-heading span { color:#888; }
   #provs { grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; }
@@ -537,8 +535,7 @@
       <button id="extBtn" class="hide">Chrome eklenti anahtarı</button>
       <button id="ideBtn" class="hide">VS Code / Unity anahtarı</button>
       <button id="outBtn" class="hide">Çıkış</button>
-    </nav>
-  </div>
+    </nav>  </div>
 </header>
 
 <div id="login" class="hide">
@@ -597,7 +594,8 @@
             <option value="split">Farklı görevlere böl</option>
             <option value="manager">Yönetici + çalışanlar</option>
           </select>
-          <input id="repo" placeholder="GitHub deposu · sahip/depo" aria-label="GitHub deposu">
+          <select id="githubAccount" aria-label="GitHub hesabı"><option value="">GitHub hesabı bağlanmadı</option></select>
+          <select id="repo" aria-label="GitHub deposu"><option value="">GitHub deposu seç</option></select>
           <input id="topic" placeholder="Konu" aria-label="Konu">
           <input id="files" placeholder="Bağlam dosyaları · virgülle ayır" aria-label="Bağlam dosyaları">
         </div>
