@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual, randomBytes } from 'node:crypto';
+import { OAuth2Client } from 'google-auth-library';
 import { config } from './config.js';
 
 export type Kind = 'session' | 'extension' | 'integration';
@@ -65,19 +66,57 @@ export function verifyToken(tok: string): VerifiedToken | null {
   }
 }
 
-// Google ID token doğrulaması. Ağ hataları giriş rotasını 500'e düşürmemeli.
-export async function verifyGoogle(idToken: string): Promise<{ email: string; name: string } | null> {
-  if (!config.googleClientId || typeof idToken !== 'string' || !idToken || idToken.length > 10000) return null;
+// Google Identity Services nonce: each browser sign-in attempt gets a one-time challenge.
+const googleClient = new OAuth2Client();
+const pendingGoogleNonces = new Map<string, number>();
+const GOOGLE_NONCE_TTL_SECONDS = 5 * 60;
+
+export function createGoogleNonce(): string {
+  const now = Math.floor(Date.now() / 1000);
+  for (const [nonce, expiry] of pendingGoogleNonces) {
+    if (expiry <= now) pendingGoogleNonces.delete(nonce);
+  }
+  if (pendingGoogleNonces.size >= 10000) {
+    const oldest = pendingGoogleNonces.keys().next().value;
+    if (oldest) pendingGoogleNonces.delete(oldest);
+  }
+  const nonce = randomBytes(32).toString('base64url');
+  pendingGoogleNonces.set(nonce, now + GOOGLE_NONCE_TTL_SECONDS);
+  return nonce;
+}
+
+// Verify the Google JWT signature, audience, issuer, expiry and one-time nonce
+// with Google's supported library. Do not use tokeninfo as a production verifier.
+export async function verifyGoogle(
+  idToken: string,
+  nonce: string,
+): Promise<{ sub: string; email: string; name: string; hostedDomain?: string } | null> {
+  const now = Math.floor(Date.now() / 1000);
+  const nonceExpiry = typeof nonce === 'string' ? pendingGoogleNonces.get(nonce) : undefined;
+  if (!config.googleClientId || typeof idToken !== 'string' || !idToken || idToken.length > 10000 ||
+      typeof nonce !== 'string' || !nonce || !nonceExpiry || nonceExpiry <= now) return null;
   try {
-    const r = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(idToken), {
-      signal: AbortSignal.timeout(10000),
-      redirect: 'error',
+    const ticket = await googleClient.verifyIdToken({
+      idToken,
+      audience: config.googleClientId,
     });
-    if (!r.ok) return null;
-    const j = await r.json() as { aud?: string; email?: string; email_verified?: boolean | string; name?: string };
-    if (j.aud !== config.googleClientId || String(j.email_verified) !== 'true' ||
-        typeof j.email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(j.email)) return null;
-    return { email: j.email.trim().toLowerCase(), name: typeof j.name === 'string' && j.name.trim() ? j.name.trim().slice(0, 120) : j.email };
+    const payload = ticket.getPayload();
+    if (!payload || payload.aud !== config.googleClientId ||
+        !['accounts.google.com', 'https://accounts.google.com'].includes(payload.iss ?? '') ||
+        typeof payload.sub !== 'string' || !payload.sub.trim() || payload.sub.length > 255 ||
+        payload.nonce !== nonce || payload.email_verified !== true ||
+        typeof payload.email !== 'string' || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(payload.email)) return null;
+
+    // Consume the challenge only after the full ID token has passed verification.
+    pendingGoogleNonces.delete(nonce);
+    return {
+      sub: payload.sub,
+      email: payload.email.trim().toLowerCase(),
+      name: typeof payload.name === 'string' && payload.name.trim()
+        ? payload.name.trim().slice(0, 120) : payload.email,
+      ...(typeof payload.hd === 'string' && payload.hd.trim()
+        ? { hostedDomain: payload.hd.trim().toLowerCase() } : {}),
+    };
   } catch {
     return null;
   }
