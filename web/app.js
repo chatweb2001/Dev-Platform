@@ -136,6 +136,7 @@ async function start() {
   $('#ghBtn').classList.remove('hide');
   $('#providerRefresh').classList.remove('hide');
   await refreshGithubStatus();
+  await refreshMcpStatus();
   await refreshGithubRepos();
   await refreshProviders();
   await loadChats();
@@ -172,10 +173,31 @@ $('#extBtn').onclick = async () => {
 };
 
 
+async function refreshMcpStatus() {
+  try {
+    const status = await api('/auth/integration-token/status');
+    $('#mcpRevokeBtn').classList.toggle('hide', !status.active);
+  } catch {
+    $('#mcpRevokeBtn').classList.add('hide');
+  }
+}
+$('#mcpRevokeBtn').onclick = async () => {
+  if (!confirm('Bu Dev Platform hesabına bağlı MCP istemcilerinin erişimi hemen kesilsin mi?')) return;
+  try {
+    const result = await api('/auth/integration-token', { method: 'DELETE' });
+    $('#mcpRevokeBtn').classList.add('hide');
+    alert(result.revoked ? 'MCP anahtarı iptal edildi. Bağlı istemciler artık erişemez.' : 'İptal edilecek etkin MCP anahtarı bulunamadı.');
+  } catch (e) { alert(e.message); }
+};
 $('#ideBtn').onclick = async () => {
   try {
-    const t = (await api('/auth/integration-token', { method: 'POST', body: JSON.stringify({}) })).token;
-    prompt('VS Code / Unity ayarlarına yapıştır (90 gün geçerli; gizli tut):', t);
+    const created = await api('/auth/integration-token', { method: 'POST', body: JSON.stringify({}) });
+    const t = created.token;
+    await refreshMcpStatus();
+    const url = location.origin + '/mcp';
+    prompt('Uzak MCP sunucu adresi (Claude Connectors bölümüne gir):', url);
+    prompt('API Key / Bearer token (90 gün geçerli; gizli tut ve kimseyle paylaşma):', t);
+    alert('Claude bağlantısı için: Settings → Connectors → Add custom connector. Sunucu adresini gir, Sign-in method olarak API key seç ve Authorization: Bearer ile gönder. Sunucu herkese açık HTTPS üzerinde olmalı. Yeni anahtar oluşturmak önceki MCP anahtarını otomatik iptal eder.');
   } catch (e) { alert(e.message); }
 };
 async function refreshGithubStatus() {

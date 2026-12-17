@@ -15,6 +15,8 @@ import { enqueue, resumeUnfinished } from './queue.js';
 import { addMessage, createChat, createTask, deleteChat, findTaskByClientRequest, flushStore, getChat, getTask, getUser, listChats, saveTask, tasksOfChat, linkGoogleAccount, upsertGoogleUser, upsertUser } from './store.js';
 import type { Chat, Mode } from './types.js';
 import { removeGithubToken, saveGithubToken } from './credentials.js';
+import { hasActiveIntegrationToken, isIntegrationTokenActive, revokeIntegrationToken, saveIntegrationToken } from './integration-tokens.js';
+import { handleMcpMessage, isMcpOriginAllowed, validateMcpHttpRequest } from './mcp.js';
 import {
   addRoomMessage, createAiPermissionRequest, createChatShare,
   decideAiPermissionRequest, getAiPermissionRequest, hasPermanentAiGrant,
@@ -30,7 +32,7 @@ await app.register(cors, {
     callback(null, !origin || isConfiguredWebOrigin || isChromeExtension);
   },
   methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['authorization', 'content-type'],
+  allowedHeaders: ['authorization', 'content-type', 'mcp-protocol-version', 'mcp-method', 'mcp-name'],
 });
 
 const safe = /^[\w.-]+$/;
@@ -120,8 +122,10 @@ app.addHook('preHandler', async (req, reply) => {
   if (url.startsWith('/ai-accounts') && v.kind !== 'session') {
     return reply.code(403).send({ error: 'AI API hesaplarını yalnızca web oturumundan yönetebilirsin.' });
   }
-  if (v.kind === 'integration' && (url.startsWith('/auth/') || url.startsWith('/bridge/')))
-    return reply.code(403).send({ error: 'Entegrasyon anahtarı bu kimlik doğrulama veya Chrome köprü rotasına erişemez.' });
+  if (v.kind === 'integration' && (!v.integrationId || !isIntegrationTokenActive(v.uid, v.integrationId)))
+    return reply.code(401).send({ error: 'MCP entegrasyon anahtarı iptal edilmiş veya süresi dolmuş. Dev Platform üzerinden yeni anahtar oluştur.' });
+  if (v.kind === 'integration' && url !== '/mcp')
+    return reply.code(403).send({ error: 'Entegrasyon anahtarı yalnızca /mcp uç noktasına erişebilir.' });
   (req as any).uid = v.uid;
   (req as any).bridgeInstanceId = v.instanceId ?? 'legacy';
   (req as any).bridgeInstanceLabel = v.instanceLabel ?? 'Eski Chrome bağlantısı';
@@ -234,9 +238,16 @@ app.post('/auth/extension-token', {
     label,
   };
 });
+app.get('/auth/integration-token/status', async (req) => ({ active: hasActiveIntegrationToken(uid(req)) }));
 app.post('/auth/integration-token', {
   preHandler: rateLimit('issue-integration-token', 10, 60 * 60 * 1000, 'Saatlik entegrasyon anahtarı oluşturma sınırına ulaşıldı.'),
-}, async (req) => ({ token: signToken(uid(req), 'integration', 90 * 86400) }));
+}, async (req) => {
+  const tokenId = randomUUID();
+  const expiresAt = Math.floor(Date.now() / 1000) + 90 * 86400;
+  saveIntegrationToken(uid(req), tokenId, expiresAt);
+  return { token: signToken(uid(req), 'integration', 90 * 86400, { integrationId: tokenId }), expiresAt: new Date(expiresAt * 1000).toISOString() };
+});
+app.delete('/auth/integration-token', async (req) => ({ revoked: revokeIntegrationToken(uid(req)) }));
 app.get('/providers', async (req) => listProviders(uid(req)));
 app.get('/provider-plugins', async () => ({
   maxAgentsPerTask: 16,
@@ -869,7 +880,29 @@ app.get('/tasks/:id/events', async (req, reply) => {
   };
 });
 
+// ---- Uzak Model Context Protocol (MCP) bağlayıcısı ----
+app.get('/mcp', async (_req, reply) => reply.code(405).header('allow', 'POST').send({ error: 'MCP endpoint yalnızca POST isteklerini kabul eder.' }));
+app.post('/mcp', {
+  preHandler: [
+    rateLimit('mcp-requests', 120, 10 * 60 * 1000, 'MCP istek sınırına ulaşıldı. Biraz sonra tekrar dene.'),
+    async (req, reply) => {
+      const origin = req.headers.origin;
+      if (!isMcpOriginAllowed(origin, config.webOrigins)) {
+        return reply.code(403).send({ error: 'MCP isteğinin Origin kaynağına izin verilmiyor.' });
+      }
+    },
+  ],
+}, async (req, reply) => {
+  const validation = validateMcpHttpRequest(req.body, req.headers as Record<string, string | string[] | undefined>);
+  if (validation) return reply.code(validation.statusCode).type('application/json; charset=utf-8').send(validation.response);
+  const result = await handleMcpMessage(uid(req), req.body);
+  if (result === null) return reply.code(202).send();
+  if (result.error?.code === -32601) return reply.code(404).type('application/json; charset=utf-8').send(result);
+  return reply.type('application/json; charset=utf-8').send(result);
+});
+
 // ---- Chrome eklentisi köprüsü ----
+
 app.post('/bridge/heartbeat', async (req, reply) => {
   const body = req.body as { sites?: unknown } | null;
   if (!body || !Array.isArray(body.sites) || body.sites.length > BRIDGE_SITES.length ||

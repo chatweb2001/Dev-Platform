@@ -3,17 +3,26 @@ import assert from 'node:assert/strict';
 import { signOAuthState, signToken, verifyOAuthState, verifyToken } from './auth.js';
 
 test('signed tokens round-trip only for supported token kinds', () => {
+  const integrationId = '33333333-3333-4333-8333-333333333333';
   for (const kind of ['session', 'extension', 'integration'] as const) {
-    const token = signToken('user-123', kind, 60);
+    const token = kind === 'integration'
+      ? signToken('user-123', kind, 60, { integrationId })
+      : signToken('user-123', kind, 60);
     const verified = verifyToken(token);
     if (kind === 'extension') {
       assert.deepEqual(verified, {
         uid: 'user-123', kind, instanceId: 'legacy', instanceLabel: 'Eski Chrome bağlantısı',
       });
+    } else if (kind === 'integration') {
+      assert.deepEqual(verified, { uid: 'user-123', kind, integrationId });
     } else {
       assert.deepEqual(verified, { uid: 'user-123', kind });
     }
   }
+  assert.throws(() => signToken('user-123', 'integration', 60));
+  assert.throws(() => signToken('user-123', 'session', 60, {
+    integrationId: '33333333-3333-4333-8333-333333333333',
+  }));
 });
 
 test('Chrome extension tokens carry a signed, isolated account identity', () => {
