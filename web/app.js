@@ -175,7 +175,7 @@ $('#extBtn').onclick = async () => {
 $('#ideBtn').onclick = async () => {
   try {
     const t = (await api('/auth/integration-token', { method: 'POST', body: JSON.stringify({}) })).token;
-    prompt('VS Code / Unity ayarlarına yapıştır (90 gün geçerli; gizli tut):', t);
+    const url = location.origin + '/mcp';\n    prompt('Uzak MCP sunucu adresi (Claude Connectors bölümüne gir):', url);\n    prompt('API Key / Bearer token (90 gün geçerli; gizli tut ve kimseyle paylaşma):', t);\n    alert('Claude bağlantısı için: Settings → Connectors → Add custom connector. Sunucu adresini gir, Sign-in method olarak API key seç ve Authorization: Bearer ile gönder. Sunucu herkese açık HTTPS üzerinde olmalı.');
   } catch (e) { alert(e.message); }
 };
 async function refreshGithubStatus() {
