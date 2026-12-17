@@ -59,10 +59,7 @@ async function setupGoogleSignIn(clientId) {
         $('#loginErr').textContent = '';
         setToken(result.token);
       } catch (error) {
-        $('#loginErr').textContent = error.message;
-        // The challenge is one-use. Prepare a fresh Google prompt for another attempt.
-        try { await setupGoogleSignIn(clientId); }
-        catch (setupError) { $('#loginErr').textContent = setupError.message; }
+        $('#loginErr').textContent = error.message + ' Yeniden denemek için sayfayı yenile ve Google hesabını tekrar seç.';
       } finally {
         button.classList.remove('google-busy');
       }
