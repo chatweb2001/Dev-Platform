@@ -82,7 +82,16 @@ async function setupGoogleSignIn(clientId) {
 
 async function init() {
   const cfg = await api('/config');
-  if (token) return start();
+  if (token) {
+    const currentUser = await api('/me');
+    if (cfg.googleClientId && !currentUser?.googleConnected) {
+      // Discard legacy email-only sessions when the real Google login is enabled.
+      token = '';
+      localStorage.removeItem('dp_token');
+    } else {
+      return start();
+    }
+  }
   $('#login').classList.remove('hide');
 
   if (cfg.googleClientId) {
