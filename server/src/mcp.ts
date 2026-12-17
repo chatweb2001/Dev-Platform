@@ -56,10 +56,6 @@ function decodeMcpName(value: string): string | null {
  * clients from 2025-03-26 through 2025-11-25.
  */
 export function validateMcpHttpRequest(message: unknown, headers: McpHttpHeaders): McpHttpValidationError | null {
-  const accept = headerValue(headers, 'accept').split(',').map(item => item.split(';')[0].trim().toLowerCase());
-  if (!accept.includes('application/json') || !accept.includes('text/event-stream')) {
-    return transportError(message, 406, 'MCP istemcisi Accept başlığında application/json ve text/event-stream türlerini birlikte belirtmeli.');
-  }
   if (!isRecord(message) || message.jsonrpc !== '2.0' || typeof message.method !== 'string') {
     return transportError(message, 400, 'Geçersiz MCP JSON-RPC isteği.');
   }
@@ -68,12 +64,16 @@ export function validateMcpHttpRequest(message: unknown, headers: McpHttpHeaders
   const method = message.method;
   const version = headerValue(headers, 'mcp-protocol-version');
 
-  // notifications/initialized belongs only to the pre-2026 initialize flow.
-  // The 2026-07-28 HTTP transport has no client notification messages.
+  // Notification POSTs receive 202 and are exempt from modern header-presence checks.
   if (!Object.prototype.hasOwnProperty.call(message, 'id')) {
-    if (method === 'notifications/initialized' &&
-        (!version || (MCP_LEGACY_PROTOCOL_VERSIONS as readonly string[]).includes(version))) return null;
-    return transportError(message, 400, 'Bu MCP HTTP sürümünde istemci bildirimi desteklenmiyor.');
+    return method.startsWith('notifications/')
+      ? null
+      : transportError(message, 400, 'MCP bildirimi için geçersiz method.');
+  }
+
+  const accept = headerValue(headers, 'accept').split(',').map(item => item.split(';')[0].trim().toLowerCase());
+  if (!accept.includes('application/json') || !accept.includes('text/event-stream')) {
+    return transportError(message, 406, 'MCP istemcisi Accept başlığında application/json ve text/event-stream türlerini birlikte belirtmeli.');
   }
 
   if (version === MCP_PROTOCOL_VERSION) {
@@ -81,8 +81,14 @@ export function validateMcpHttpRequest(message: unknown, headers: McpHttpHeaders
     if (meta['io.modelcontextprotocol/protocolVersion'] !== version) {
       return transportError(message, 400, 'MCP-Protocol-Version başlığı ile JSON-RPC _meta sürümü eşleşmiyor.');
     }
-    if (!isRecord(meta['io.modelcontextprotocol/clientCapabilities'])) {
-      return transportError(message, 400, 'Modern MCP isteğinde clientCapabilities nesnesi zorunludur.', -32602);
+    if (meta['io.modelcontextprotocol/clientCapabilities'] !== undefined &&
+        !isRecord(meta['io.modelcontextprotocol/clientCapabilities'])) {
+      return transportError(message, 400, 'clientCapabilities mevcutsa JSON nesnesi olmalı.', -32602);
+    }
+    const clientInfo = meta['io.modelcontextprotocol/clientInfo'];
+    if (clientInfo !== undefined &&
+        (!isRecord(clientInfo) || typeof clientInfo.name !== 'string' || typeof clientInfo.version !== 'string')) {
+      return transportError(message, 400, 'clientInfo mevcutsa name ve version metin alanlarını içermeli.', -32602);
     }
     if (headerValue(headers, 'mcp-method') !== method) {
       return transportError(message, 400, 'Mcp-Method başlığı istek method alanıyla eşleşmiyor.');
@@ -288,25 +294,26 @@ export async function handleMcpMessage(userId: string, message: unknown): Promis
         } };
       }
       case 'ping':
-        return { jsonrpc: '2.0', id, result: { _meta: serverResultMeta } };
+        if (isModernRequest) return { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found: ping' } };
+        return { jsonrpc: '2.0', id, result: {} };
       case 'tools/list':
-        return { jsonrpc: '2.0', id, result: { tools: mcpTools(), _meta: serverResultMeta, ttlMs: 60000, cacheScope: 'public' } };
+        return { jsonrpc: '2.0', id, result: { resultType: 'complete', tools: mcpTools(), _meta: serverResultMeta, ttlMs: 60000, cacheScope: 'public' } };
       case 'tools/call': {
         const name = params.name;
         if (typeof name !== 'string') return { jsonrpc: '2.0', id, error: { code: -32602, message: 'Araç adı gerekli.' } };
         const result = await callMcpTool(userId, name, params.arguments ?? {});
-        return { jsonrpc: '2.0', id, result: { ...result, isError: false, _meta: serverResultMeta } };
+        return { jsonrpc: '2.0', id, result: { ...result, resultType: 'complete', isError: false, _meta: serverResultMeta } };
       }
       case 'resources/list':
-        return { jsonrpc: '2.0', id, result: { resources: [], _meta: serverResultMeta, ttlMs: 60000, cacheScope: 'public' } };
+        return { jsonrpc: '2.0', id, result: { resultType: 'complete', resources: [], _meta: serverResultMeta, ttlMs: 60000, cacheScope: 'public' } };
       case 'prompts/list':
-        return { jsonrpc: '2.0', id, result: { prompts: [], _meta: serverResultMeta, ttlMs: 60000, cacheScope: 'public' } };
+        return { jsonrpc: '2.0', id, result: { resultType: 'complete', prompts: [], _meta: serverResultMeta, ttlMs: 60000, cacheScope: 'public' } };
       default:
         return { jsonrpc: '2.0', id, error: { code: -32601, message: `Desteklenmeyen MCP metodu: ${message.method}` } };
     }
   } catch (error) {
     if (message.method === 'tools/call') {
-      return { jsonrpc: '2.0', id, result: { content: textContent((error as Error).message), isError: true, _meta: serverResultMeta } };
+      return { jsonrpc: '2.0', id, result: { resultType: 'complete', content: textContent((error as Error).message), isError: true, _meta: serverResultMeta } };
     }
     return { jsonrpc: '2.0', id, error: { code: -32603, message: (error as Error).message || 'MCP sunucu hatası.' } };
   }
