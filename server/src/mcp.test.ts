@@ -114,6 +114,29 @@ test('only the 2025-03-26 legacy version may omit MCP-Protocol-Version', () => {
   assert.equal(unsupported?.statusCode, 400);
 });
 
+test('2025-03-26 follow-up requests remain valid without modern metadata headers', () => {
+  const result = validateMcpHttpRequest({
+    jsonrpc: '2.0', id: 15, method: 'tools/list', params: {},
+  }, { accept: 'application/json, text/event-stream' });
+  assert.equal(result, null);
+});
+
+test('unknown protocol versions return UnsupportedProtocolVersionError', () => {
+  const result = validateMcpHttpRequest({
+    jsonrpc: '2.0', id: 16, method: 'server/discover',
+    params: { _meta: {
+      'io.modelcontextprotocol/protocolVersion': '1900-01-01',
+      'io.modelcontextprotocol/clientCapabilities': {},
+    } },
+  }, { accept: 'application/json, text/event-stream', 'mcp-protocol-version': '1900-01-01' });
+  assert.equal(result?.statusCode, 400);
+  assert.equal(result?.response.error?.code, -32022);
+  assert.deepEqual(result?.response.error?.data, {
+    supported: [MCP_PROTOCOL_VERSION, '2025-11-25', '2025-06-18', '2025-03-26'],
+    requested: '1900-01-01',
+  });
+});
+
 test('modern MCP notification messages are not accepted over Streamable HTTP', () => {
   const result = validateMcpHttpRequest({
     jsonrpc: '2.0', method: 'notifications/initialized',
