@@ -103,7 +103,10 @@ app.post('/auth/dev', {
     return reply.code(403).send({ error: 'Bu e-posta Dev Platform için yetkilendirilmemiş.' });
   const name = typeof b.name === 'string' && b.name.trim() ? b.name.trim().slice(0, 120) : email;
   const u = upsertUser(email, name);
-  return { token: signToken(u.id, 'session', SESSION), user: u };
+  return {
+    token: signToken(u.id, 'session', SESSION),
+    user: { id: u.id, email: u.email, name: u.name, createdAt: u.createdAt },
+  };
 });
 
 
