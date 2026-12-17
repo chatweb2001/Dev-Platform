@@ -95,6 +95,10 @@ export async function verifyGoogle(
   const nonceExpiry = typeof nonce === 'string' ? pendingGoogleNonces.get(nonce) : undefined;
   if (!config.googleClientId || typeof idToken !== 'string' || !idToken || idToken.length > 10000 ||
       typeof nonce !== 'string' || !nonce || !nonceExpiry || nonceExpiry <= now) return null;
+
+  // Claim the nonce synchronously before awaiting network-backed verification,
+  // so two concurrent requests cannot both redeem the same challenge.
+  pendingGoogleNonces.delete(nonce);
   try {
     const ticket = await googleClient.verifyIdToken({
       idToken,
@@ -107,8 +111,7 @@ export async function verifyGoogle(
         payload.nonce !== nonce || payload.email_verified !== true ||
         typeof payload.email !== 'string' || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(payload.email)) return null;
 
-    // Consume the challenge only after the full ID token has passed verification.
-    pendingGoogleNonces.delete(nonce);
+    // The challenge was claimed before verification, so it cannot be replayed.
     return {
       sub: payload.sub,
       email: payload.email.trim().toLowerCase(),
