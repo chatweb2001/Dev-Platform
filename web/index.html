@@ -530,6 +530,20 @@
     .repo-picker-refresh { flex: 1 1 auto; }
   }
 
+
+  .project-context { flex: 1 1 480px; max-width: 650px; min-width: 0; display: grid; grid-template-columns: minmax(135px,.78fr) minmax(190px,1.25fr) auto; align-items: end; gap: 8px; }
+  .project-context .repo-picker-field { min-width: 0; }
+  .project-context .repo-picker-refresh { padding-left: 10px; padding-right: 10px; }
+  @media (max-width:1100px) {
+    .panel-head { flex-wrap: wrap; align-items: flex-start; }
+    .project-context { order: 3; flex: 1 1 100%; max-width: none; }
+    .panel-head .local-chip { margin-left: auto; }
+  }
+  @media (max-width:760px) {
+    .project-context { grid-template-columns: minmax(0,1fr) minmax(0,1.4fr); }
+    .project-context .repo-picker-refresh { grid-column: 1 / -1; }
+  }
+
 </style>
 </head>
 <body>
@@ -585,6 +599,17 @@
         <h1>AI çalışma alanı</h1>
         <p>Bir veya daha fazla yapay zekâya görev gönder.</p>
       </div>
+      <div class="project-context" aria-label="GitHub proje seçimi">
+        <label class="repo-picker-field">
+          <span>GitHub hesabı</span>
+          <select id="githubAccount" aria-label="Bağlı GitHub hesabı"><option value="">GitHub hesabı bağlanmadı</option></select>
+        </label>
+        <label class="repo-picker-field repo-picker-main">
+          <span>Proje deposu</span>
+          <select id="repo" aria-label="GitHub deposu"><option value="">Önce GitHub hesabını bağla</option></select>
+        </label>
+        <button id="refreshRepos" class="repo-picker-refresh" type="button" title="GitHub depolarını yenile">↻ Yenile</button>
+      </div>
       <span class="local-chip">
         <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="m3 8 3.1 3.1L13 4.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
         Çalışma alanı hazır
@@ -610,15 +635,6 @@
             <option value="split">Farklı görevlere böl</option>
             <option value="manager">Yönetici + çalışanlar</option>
           </select>
-          <label class="repo-picker-field">
-            <span>GitHub hesabı</span>
-            <select id="githubAccount" aria-label="Bağlı GitHub hesabı"><option value="">GitHub hesabı bağlanmadı</option></select>
-          </label>
-          <label class="repo-picker-field repo-picker-main">
-            <span>Proje deposu</span>
-            <select id="repo" aria-label="GitHub deposu"><option value="">Önce GitHub hesabını bağla</option></select>
-          </label>
-          <button id="refreshRepos" class="repo-picker-refresh" type="button" title="GitHub depolarını yenile">↻ Depoları yenile</button>
           <input id="topic" placeholder="Konu" aria-label="Konu">
           <input id="files" placeholder="Bağlam dosyaları · virgülle ayır" aria-label="Bağlam dosyaları">
         </div>
