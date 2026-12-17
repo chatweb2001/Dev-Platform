@@ -68,12 +68,11 @@ export function validateMcpHttpRequest(message: unknown, headers: McpHttpHeaders
     if (headerValue(headers, 'mcp-method') !== method) {
       return transportError(message, 400, 'Mcp-Method başlığı istek method alanıyla eşleşmiyor.');
     }
-    const sourceName = method === 'tools/call' || method === 'prompts/get'
-      ? params.name
-      : method === 'resources/read' ? params.uri : undefined;
-    if (sourceName !== undefined) {
+    const needsName = method === 'tools/call' || method === 'prompts/get' || method === 'resources/read';
+    if (needsName) {
+      const sourceName = method === 'resources/read' ? params.uri : params.name;
       const suppliedName = decodeMcpName(headerValue(headers, 'mcp-name'));
-      if (typeof sourceName !== 'string' || suppliedName !== sourceName) {
+      if (typeof sourceName !== 'string' || !sourceName || suppliedName !== sourceName) {
         return transportError(message, 400, 'Mcp-Name başlığı istek parametresiyle eşleşmiyor veya eksik.');
       }
     }
