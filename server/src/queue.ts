@@ -2,7 +2,8 @@
 // Sunucu yeniden başlarsa tamamlanmamış görevler kuyruğa geri alınır.
 import { parseChanges } from './changes.js';
 import { config } from './config.js';
-import { commitFiles, fileUrl, getAccess, getFile } from './github.js';
+import { commitFiles, fileUrl, getAccess, getFile, getTree } from './github.js';
+import { selectSharedContextFiles } from './context-files.js';
 import { runMode, setExtra } from './modes.js';
 import { addMessage, addTaskEvent, allTasks, getChat, getTask, saveTask } from './store.js';
 import type { Task } from './types.js';
@@ -41,18 +42,34 @@ function pump() {
 }
 
 async function buildContext(t: Task): Promise<string> {
-  if (!t.repo || !t.files?.length) return '';
+  if (!t.repo) return '';
+  const isSharedInviteTask = !!t.shareId && !t.shareId.startsWith('owner:');
+  if (!t.files?.length && !isSharedInviteTask) return '';
   const [o, r] = t.repo.split('/');
-  const branch = t.branch ?? (await getAccess(o, r, t.userId)).defaultBranch;
+  const access = await getAccess(o, r, t.userId);
+  const branch = t.branch ?? access.defaultBranch;
+  let paths = (t.files ?? []).slice(0, 30);
+
+  // Invited members use the project owner's GitHub authorization to read a
+  // bounded source snapshot. Their own AI session receives the code as task
+  // context; no GitHub token is exposed to the member or browser AI.
+  if (!paths.length && isSharedInviteTask) {
+    const tree = await getTree(o, r, branch, t.userId);
+    paths = selectSharedContextFiles(tree);
+  }
+  if (!paths.length) return '';
+
   let out = '', total = 0;
-  for (const p of t.files.slice(0, 30)) {
+  for (const p of paths) {
     try {
       const f = await getFile(o, r, p, branch, t.userId);
-      if (total + f.content.length > 60000) break;
-      total += f.content.length; out += `\n--- ${p} ---\n${f.content}\n`;
+      const bytes = Buffer.byteLength(f.content, 'utf8');
+      if (total + bytes > 60000) continue;
+      total += bytes;
+      out += `\n--- ${p} ---\n${f.content}\n`;
     } catch { /* dosya yoksa atla */ }
   }
-  return out ? `Projedeki mevcut dosyalar (${t.repo}):${out}` : '';
+  return out ? `Projedeki mevcut dosyalar (${t.repo}, dal: ${branch}):${out}` : '';
 }
 
 // Yapay zekânın ürettiği dosya değişikliklerini GitHub'a aktar (yetki yoksa sadece görüntüleme bağlantıları)

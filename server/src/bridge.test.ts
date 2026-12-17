@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { closeBridge, isBridgeConnected, listBridgeInstances, pullBridge, pushBridge, submitBridge, touchBridge } from './bridge.js';
+import { closeBridge, isBridgeConnected, listBridgeInstances, pullBridge, pushBridge, submitBridge, touchBridge, waitForBridgePull } from './bridge.js';
 
 const accountA = '11111111-1111-4111-8111-111111111111';
 const accountB = '22222222-2222-4222-8222-222222222222';
@@ -72,4 +72,28 @@ test('one Chrome account can deliver different sites concurrently but never two 
   assert.equal(pushBridge('owner-a', accountA, third.id, 'Second ChatGPT answer'), true);
   assert.equal(await secondResult, 'Claude answer');
   assert.equal(await thirdResult, 'Second ChatGPT answer');
+});
+
+
+test('long polling wakes as soon as a new task is queued for this extension account', async t => {
+  t.after(() => closeBridge());
+  const account = '33333333-3333-4333-8333-333333333333';
+  touchBridge('owner-long-poll', account, 'Shared project member', ['chatgpt', 'claude']);
+
+  const waitingPull = waitForBridgePull('owner-long-poll', account, ['chatgpt', 'claude'], 5000);
+  const result = submitBridge('owner-long-poll', 'claude', 'Answer the project question', {}, account);
+  const job = await waitingPull;
+
+  assert.ok(job);
+  assert.equal(job.site, 'claude');
+  assert.equal(job.prompt, 'Answer the project question');
+  assert.equal(pushBridge('owner-long-poll', account, job.id, 'Delivered immediately'), true);
+  assert.equal(await result, 'Delivered immediately');
+});
+
+test('long polling returns empty when no task arrives before its timeout', async t => {
+  t.after(() => closeBridge());
+  const account = '44444444-4444-4444-8444-444444444444';
+  touchBridge('owner-long-poll-timeout', account, 'Idle profile', ['gemini']);
+  assert.equal(await waitForBridgePull('owner-long-poll-timeout', account, ['gemini'], 10), null);
 });

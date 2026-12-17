@@ -11,7 +11,7 @@
     "build": "tsc",
     "start": "node --env-file=.env dist/index.js",
     "check": "tsc --noEmit",
-    "test": "node --import tsx --test src/auth.test.ts src/ai-credentials.test.ts src/bridge.test.ts src/provider-plugins.test.ts src/rate-limit.test.ts src/store.test.ts src/task-message.test.ts src/collaboration.test.ts src/modes.test.ts src/google-auth.test.ts"
+    "test": "node --import tsx --test src/auth.test.ts src/ai-credentials.test.ts src/bridge.test.ts src/provider-plugins.test.ts src/rate-limit.test.ts src/store.test.ts src/task-message.test.ts src/collaboration.test.ts src/modes.test.ts src/google-auth.test.ts src/queue-context.test.ts"
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",

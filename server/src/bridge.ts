@@ -36,6 +36,32 @@ const COMPLETED_RETRY_MS = 2 * 60 * 1000;
 const instanceKey = (userId: string, instanceId: string) => `${userId}:${instanceId}`;
 const ONLINE_MS = 90000;
 
+interface PullWaiter {
+  sites: Set<BridgeSite>;
+  resolve: (job: ReturnType<typeof pullBridge>) => void;
+  timer: NodeJS.Timeout;
+}
+const pullWaiters = new Map<string, Set<PullWaiter>>();
+
+function finishPullWaiter(key: string, waiter: PullWaiter, job: ReturnType<typeof pullBridge>) {
+  const group = pullWaiters.get(key);
+  group?.delete(waiter);
+  if (group?.size === 0) pullWaiters.delete(key);
+  clearTimeout(waiter.timer);
+  waiter.resolve(job);
+}
+
+function notifyPullWaiters(userId: string, instanceId: string, site: BridgeSite) {
+  const key = instanceKey(userId, instanceId);
+  const group = pullWaiters.get(key);
+  if (!group) return;
+  for (const waiter of [...group]) {
+    if (!waiter.sites.has(site)) continue;
+    const job = pullBridge(userId, instanceId, [...waiter.sites]);
+    if (job) finishPullWaiter(key, waiter, job);
+  }
+}
+
 export function touchBridge(userId: string, instanceId: string, label: string, sites: string[]) {
   if (!userId || !/^(legacy|[a-f0-9-]{36})$/i.test(instanceId) || !Array.isArray(sites)) return;
   const now = Date.now();
@@ -92,6 +118,7 @@ export function submitBridge(userId: string, site: string, prompt: string, ctx: 
       reject(new Error(`Eklenti ${site} hesabı için ${Math.round(config.bridgeTimeoutMs / 1000)} sn içinde cevap vermedi. Doğru Chrome profilinde eklenti açık ve AI sitesinde oturum açık mı?`));
     }, config.bridgeTimeoutMs);
     jobs.set(id, { id, userId, instanceId, site, prompt, ctx, claimed: false, claimedAt: 0, resolve, reject, timer });
+    notifyPullWaiters(userId, instanceId, site);
   });
 }
 
@@ -126,6 +153,37 @@ export function pullBridge(userId: string, instanceId: string, sites: string[]) 
     }
   }
   return null;
+}
+
+/**
+ * Long-poll for work so an idle extension receives new AI messages immediately
+ * instead of waiting for the next Chrome alarm. The caller's account instance
+ * and enabled sites remain the only jobs it can claim.
+ */
+export function waitForBridgePull(
+  userId: string, instanceId: string, sites: string[], waitMs = 20000,
+): Promise<ReturnType<typeof pullBridge>> {
+  const allowedSites = sites.filter(isBridgeSite);
+  const immediate = allowedSites.length ? pullBridge(userId, instanceId, allowedSites) : null;
+  if (immediate) return Promise.resolve(immediate);
+  const timeoutMs = Number.isFinite(waitMs) ? Math.max(0, Math.min(25000, Math.floor(waitMs))) : 0;
+  if (!timeoutMs || !userId || !/^(legacy|[a-f0-9-]{36})$/i.test(instanceId) || !allowedSites.length) {
+    return Promise.resolve(null);
+  }
+
+  const key = instanceKey(userId, instanceId);
+  return new Promise(resolve => {
+    let waiter!: PullWaiter;
+    const timer = setTimeout(() => finishPullWaiter(key, waiter, null), timeoutMs);
+    waiter = { sites: new Set(allowedSites), resolve, timer };
+    const group = pullWaiters.get(key) ?? new Set<PullWaiter>();
+    group.add(waiter);
+    pullWaiters.set(key, group);
+
+    // Close the race between the first queue check and registering the waiter.
+    const queued = pullBridge(userId, instanceId, allowedSites);
+    if (queued) finishPullWaiter(key, waiter, queued);
+  });
 }
 
 export function pushBridge(userId: string, instanceId: string, id: string, text: string, error?: string): boolean {
@@ -165,6 +223,13 @@ export function closeBridge() {
   jobs.clear();
   completedJobs.clear();
   instances.clear();
+  for (const [key, group] of pullWaiters) {
+    for (const waiter of group) {
+      clearTimeout(waiter.timer);
+      waiter.resolve(null);
+    }
+    pullWaiters.delete(key);
+  }
 }
 
 export const pendingBridge = () => jobs.size;
