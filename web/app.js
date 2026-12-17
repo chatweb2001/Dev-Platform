@@ -10,7 +10,7 @@ async function api(path, opt = {}) {
   if (opt.body !== undefined) headers['content-type'] = 'application/json';
   const r = await fetch(path, { ...opt, headers });
   const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; }
-  if (r.status === 401) { logout(); throw new Error('Giriş gerekli'); }
+  if (r.status === 401 && token) { logout(); throw new Error('Oturumun sona erdi. Yeniden giriş yap.'); }
   if (!r.ok) throw new Error(j.error || t);
   return j;
 }
