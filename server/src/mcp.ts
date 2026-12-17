@@ -15,7 +15,79 @@ const tool = (name: string, description: string, properties: JsonObject, require
 const repoSchema = { type: 'string', description: 'GitHub deposu: sahip/depo' };
 const pathSchema = { type: 'string', description: 'Depo içindeki dosya yolu' };
 
-export const MCP_PROTOCOL_VERSION = '2025-03-26';
+export const MCP_PROTOCOL_VERSION = '2026-07-28';
+export const MCP_LEGACY_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'] as const;
+
+type McpHttpHeaders = Record<string, string | string[] | undefined>;
+export type McpHttpValidationError = { statusCode: number; response: McpResult };
+
+function headerValue(headers: McpHttpHeaders, name: string): string {
+  const value = headers[name.toLowerCase()];
+  return Array.isArray(value) ? value[0] ?? '' : value ?? '';
+}
+
+function transportError(message: unknown, statusCode: number, text: string): McpHttpValidationError {
+  const id = isRecord(message) && (typeof message.id === 'string' || typeof message.id === 'number' || message.id === null)
+    ? message.id as string | number | null : null;
+  return { statusCode, response: { jsonrpc: '2.0', id, error: { code: -32020, message: text } } };
+}
+
+function decodeMcpName(value: string): string | null {
+  if (value.startsWith('=?base64?') && value.endsWith('?=')) {
+    const encoded = value.slice(9, -2);
+    if (!encoded || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) return null;
+    const decoded = Buffer.from(encoded, 'base64').toString('utf8');
+    return Buffer.from(decoded, 'utf8').toString('base64') === encoded ? decoded : null;
+  }
+  if (/[\\x00-\\x1f\\x7f-\\uffff]/.test(value) || value !== value.trim()) return null;
+  return value;
+}
+
+/**
+ * Validate Streamable HTTP metadata before processing a JSON-RPC body.
+ * Supports the current per-request metadata revision and legacy initialize-based
+ * clients from 2025-03-26 through 2025-11-25.
+ */
+export function validateMcpHttpRequest(message: unknown, headers: McpHttpHeaders): McpHttpValidationError | null {
+  const accept = headerValue(headers, 'accept').split(',').map(item => item.split(';')[0].trim().toLowerCase());
+  if (!accept.includes('application/json') || !accept.includes('text/event-stream')) {
+    return transportError(message, 406, 'MCP istemcisi Accept başlığında application/json ve text/event-stream türlerini birlikte belirtmeli.');
+  }
+  if (!isRecord(message) || message.jsonrpc !== '2.0' || typeof message.method !== 'string') {
+    return transportError(message, 400, 'Geçersiz MCP JSON-RPC isteği.');
+  }
+
+  const params = isRecord(message.params) ? message.params : {};
+  const method = message.method;
+  const version = headerValue(headers, 'mcp-protocol-version');
+  if (version === MCP_PROTOCOL_VERSION) {
+    const meta = isRecord(params._meta) ? params._meta : {};
+    if (meta['io.modelcontextprotocol/protocolVersion'] !== version) {
+      return transportError(message, 400, 'MCP-Protocol-Version başlığı ile JSON-RPC _meta sürümü eşleşmiyor.');
+    }
+    if (headerValue(headers, 'mcp-method') !== method) {
+      return transportError(message, 400, 'Mcp-Method başlığı istek method alanıyla eşleşmiyor.');
+    }
+    const sourceName = method === 'tools/call' || method === 'prompts/get'
+      ? params.name
+      : method === 'resources/read' ? params.uri : undefined;
+    if (sourceName !== undefined) {
+      const suppliedName = decodeMcpName(headerValue(headers, 'mcp-name'));
+      if (typeof sourceName !== 'string' || suppliedName !== sourceName) {
+        return transportError(message, 400, 'Mcp-Name başlığı istek parametresiyle eşleşmiyor veya eksik.');
+      }
+    }
+    return null;
+  }
+
+  if (version && (MCP_LEGACY_PROTOCOL_VERSIONS as readonly string[]).includes(version)) return null;
+  if (!version && method === 'initialize') {
+    const requested = params.protocolVersion;
+    if (typeof requested === 'string' &&
+        (requested === MCP_PROTOCOL_VERSION || (MCP_LEGACY_PROTOCOL_VERSIONS as readonly string[]).includes(requested))) return null;
+  }
+  return transportError(message, 400, 'Desteklenmeyen veya eksik MCP protokol sürümü.');
+}
 
 export function mcpTools() {
   return [
@@ -148,13 +220,17 @@ export async function handleMcpMessage(userId: string, message: unknown): Promis
   const params = isRecord(message.params) ? message.params : {};
   try {
     switch (message.method) {
-      case 'initialize':
+      case 'initialize': {
+        const requestedVersion = typeof params.protocolVersion === 'string' ? params.protocolVersion : '';
+        const negotiatedVersion = requestedVersion === MCP_PROTOCOL_VERSION || (MCP_LEGACY_PROTOCOL_VERSIONS as readonly string[]).includes(requestedVersion)
+          ? requestedVersion : MCP_PROTOCOL_VERSION;
         return { jsonrpc: '2.0', id, result: {
-          protocolVersion: typeof params.protocolVersion === 'string' ? params.protocolVersion : MCP_PROTOCOL_VERSION,
+          protocolVersion: negotiatedVersion,
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: 'dev-platform', version: '1.0.0' },
           instructions: 'Dev-Platform MCP araçları yalnızca kimliği doğrulanmış kullanıcının kendi GitHub ve Dev-Platform erişimleriyle çalışır. Dosya okuma gizli yolları filtreler. Görev araçları otomatik commit veya dosya yazma yetkisi vermez.',
         } };
+      }
       case 'ping':
         return { jsonrpc: '2.0', id, result: {} };
       case 'tools/list':
