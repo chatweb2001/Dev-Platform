@@ -10,33 +10,123 @@ async function api(path, opt = {}) {
   if (opt.body !== undefined) headers['content-type'] = 'application/json';
   const r = await fetch(path, { ...opt, headers });
   const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; }
-  if (r.status === 401) { logout(); throw new Error('Giriş gerekli'); }
+  if (r.status === 401 && token) { logout(); throw new Error('Oturumun sona erdi. Yeniden giriş yap.'); }
   if (!r.ok) throw new Error(j.error || t);
   return j;
 }
 function logout() { token = ''; localStorage.removeItem('dp_token'); location.reload(); }
 function setToken(t) { token = t; localStorage.setItem('dp_token', t); start(); }
 
+async function waitForGoogleIdentityServices() {
+  for (let attempt = 0; attempt < 150; attempt++) {
+    if (window.google?.accounts?.id) return;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error('Google giriş penceresi yüklenemedi. İnternet bağlantını ve Google alan adı erişimini kontrol et.');
+}
+
+let googleLoginSetup = 0;
+async function setupGoogleSignIn(clientId, linkExistingAccount = false) {
+  await waitForGoogleIdentityServices();
+  const setupId = ++googleLoginSetup;
+  const challenge = await api('/auth/google/nonce', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+  if (!challenge?.nonce) throw new Error('Google güvenlik doğrulaması başlatılamadı. Sayfayı yenile.');
+
+  window.google.accounts.id.initialize({
+    client_id: clientId,
+    nonce: challenge.nonce,
+    context: 'signin',
+    ux_mode: 'popup',
+    auto_select: false,
+    cancel_on_tap_outside: true,
+    callback: async response => {
+      if (setupId !== googleLoginSetup) return;
+      if (!response?.credential) {
+        $('#loginErr').textContent = 'Google hesabından doğrulama yanıtı alınamadı.';
+        return;
+      }
+      $('#loginErr').textContent = 'Google hesabın doğrulanıyor…';
+      const button = $('#gbtn');
+      button.classList.add('google-busy');
+      try {
+        const result = await api(linkExistingAccount ? '/auth/google/link' : '/auth/google', {
+          method: 'POST',
+          body: JSON.stringify({ idToken: response.credential, nonce: challenge.nonce }),
+        });
+        $('#loginErr').textContent = '';
+        if (linkExistingAccount) {
+          $('#loginErr').textContent = 'Google hesabın mevcut Dev Platform hesabına bağlandı.';
+          await start();
+        } else {
+          setToken(result.token);
+        }
+      } catch (error) {
+        $('#loginErr').textContent = error.message + ' Yeniden denemek için sayfayı yenile ve Google hesabını tekrar seç.';
+      } finally {
+        button.classList.remove('google-busy');
+      }
+    },
+  });
+
+  const target = $('#gbtn');
+  target.innerHTML = '';
+  target.classList.remove('google-busy');
+  window.google.accounts.id.renderButton(target, {
+    type: 'standard',
+    theme: 'outline',
+    size: 'large',
+    text: 'continue_with',
+    shape: 'rectangular',
+    width: 320,
+    locale: 'tr',
+  });
+}
+
 async function init() {
   const cfg = await api('/config');
-  if (token) return start();
+  if (token) {
+    const currentUser = await api('/me');
+    if (cfg.googleClientId && !currentUser?.googleConnected) {
+      // Verify and link Google to this existing account to preserve its chats and projects.
+      $('#login').classList.remove('hide');
+      $('#login h3').textContent = 'Google hesabını bağla';
+      $('.login-description').textContent = 'Mevcut sohbetlerini ve projelerini korumak için Google hesabını bu Dev Platform hesabına bağla.';
+      $('#devForm').classList.add('hide');
+      $('#devOnlyNote').classList.add('hide');
+      try { await setupGoogleSignIn(cfg.googleClientId, true); }
+      catch (error) { $('#loginErr').textContent = error.message; }
+      return;
+    } else {
+      return start();
+    }
+  }
   $('#login').classList.remove('hide');
-  if (cfg.devLogin) $('#devForm').classList.remove('hide');
+
   if (cfg.googleClientId) {
-    const wait = setInterval(() => {
-      if (!window.google) return; clearInterval(wait);
-      google.accounts.id.initialize({ client_id: cfg.googleClientId, callback: async r => {
-        try { setToken((await api('/auth/google', { method: 'POST', body: JSON.stringify({ idToken: r.credential }) })).token); }
-        catch (e) { $('#loginErr').textContent = e.message; }
-      } });
-      google.accounts.id.renderButton($('#gbtn'), { theme: 'outline', size: 'large', text: 'continue_with' });
-    }, 200);
-  } else if (!cfg.devLogin) $('#loginErr').textContent = 'Sunucuda GOOGLE_CLIENT_ID veya ALLOW_DEV_LOGIN ayarlanmamış.';
+    try { await setupGoogleSignIn(cfg.googleClientId); }
+    catch (error) { $('#loginErr').textContent = error.message; }
+  } else if (cfg.devLogin) {
+    $('#devForm').classList.remove('hide');
+    $('#devOnlyNote').classList.remove('hide');
+  } else {
+    $('#loginErr').textContent = 'Gerçek Google girişi henüz ayarlanmamış. Sunucuya Google OAuth Web Client ID eklenmeli.';
+  }
 }
-$('#devForm').onsubmit = async e => {
-  e.preventDefault();
-  try { setToken((await api('/auth/dev', { method: 'POST', body: JSON.stringify({ email: $('#devEmail').value }) })).token); }
-  catch (er) { $('#loginErr').textContent = er.message; }
+
+$('#devForm').onsubmit = async event => {
+  event.preventDefault();
+  try {
+    const result = await api('/auth/dev', {
+      method: 'POST',
+      body: JSON.stringify({ email: $('#devEmail').value }),
+    });
+    setToken(result.token);
+  } catch (error) {
+    $('#loginErr').textContent = error.message;
+  }
 };
 
 async function start() {

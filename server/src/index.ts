@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
-import { signOAuthState, signToken, verifyGoogle, verifyOAuthState, verifyToken } from './auth.js';
+import { createGoogleNonce, signOAuthState, signToken, verifyGoogle, verifyOAuthState, verifyToken } from './auth.js';
 import { BRIDGE_SITES, closeBridge, isBridgeSite, pendingBridge, pullBridge, pushBridge, touchBridge } from './bridge.js';
 import { rateLimit } from './rate-limit.js';
 import { config } from './config.js';
@@ -12,7 +12,7 @@ import { firstApiProvider, listProviders } from './providers.js';
 import { AI_PROVIDERS, createAiAccount, deleteAiAccount, isAiProvider, listAiAccounts } from './ai-credentials.js';
 import { listProviderPlugins } from './provider-plugins.js';
 import { enqueue, resumeUnfinished } from './queue.js';
-import { addMessage, createChat, createTask, deleteChat, findTaskByClientRequest, flushStore, getChat, getTask, getUser, listChats, saveTask, tasksOfChat, upsertUser } from './store.js';
+import { addMessage, createChat, createTask, deleteChat, findTaskByClientRequest, flushStore, getChat, getTask, getUser, listChats, saveTask, tasksOfChat, linkGoogleAccount, upsertGoogleUser, upsertUser } from './store.js';
 import type { Chat, Mode } from './types.js';
 import { removeGithubToken, saveGithubToken } from './credentials.js';
 import {
@@ -63,19 +63,31 @@ app.get('/collaboration.css', serve('collaboration.css', 'text/css; charset=utf-
 app.get('/health', async () => ({ ok: true, bridgePending: pendingBridge() }));
 app.get('/config', async () => ({ googleClientId: config.googleClientId, devLogin: config.allowDevLogin }));
 
+app.post('/auth/google/nonce', {
+  preHandler: rateLimit('auth-google-nonce', 30, 10 * 60 * 1000, 'Çok sık Google giriş denemesi. Biraz sonra tekrar dene.'),
+}, async () => ({ nonce: createGoogleNonce() }));
+
 app.post('/auth/google', {
   preHandler: rateLimit('auth-google', 10, 10 * 60 * 1000, 'Çok fazla Google giriş denemesi. Birkaç dakika sonra tekrar dene.'),
 }, async (req, reply) => {
-  const body = req.body as { idToken?: unknown } | null;
-  if (!body || typeof body.idToken !== 'string' || body.idToken.length > 10000) {
-    return reply.code(400).send({ error: 'INVALID_GOOGLE_TOKEN', message: 'Google giriş bilgisi eksik veya geçersiz.' });
+  const body = req.body as { idToken?: unknown; nonce?: unknown } | null;
+  if (!body || typeof body.idToken !== 'string' || body.idToken.length > 10000 ||
+      typeof body.nonce !== 'string' || body.nonce.length > 256) {
+    return reply.code(400).send({ error: 'INVALID_GOOGLE_TOKEN', message: 'Google hesabı doğrulanamadı. Lütfen Google ile yeniden giriş yap.' });
   }
-  const g = await verifyGoogle(body.idToken);
-  if (!g) return reply.code(401).send({ error: 'GOOGLE_AUTH_FAILED', message: 'Google girişi doğrulanamadı. Tekrar giriş yap.' });
-  if (config.allowedEmails.length && !config.allowedEmails.includes(g.email.toLowerCase()))
-    return reply.code(403).send({ error: 'Bu e-posta Dev Platform için yetkilendirilmemiş.' });
-  const u = upsertUser(g.email.toLowerCase(), g.name);
-  return { token: signToken(u.id, 'session', SESSION), user: u };
+  const googleIdentity = await verifyGoogle(body.idToken, body.nonce);
+  if (!googleIdentity) {
+    return reply.code(401).send({ error: 'GOOGLE_AUTH_FAILED', message: 'Google hesabının imzası veya giriş doğrulaması geçersiz ya da süresi dolmuş. Yeniden dene.' });
+  }
+  if (config.allowedEmails.length && !config.allowedEmails.includes(googleIdentity.email))
+    return reply.code(403).send({ error: 'Bu Google hesabının e-posta adresi Dev Platform için yetkilendirilmemiş.' });
+  const user = upsertGoogleUser(
+    googleIdentity.sub, googleIdentity.email, googleIdentity.name, googleIdentity.hostedDomain,
+  );
+  return {
+    token: signToken(user.id, 'session', SESSION),
+    user: { id: user.id, email: user.email, name: user.name, createdAt: user.createdAt },
+  };
 });
 app.post('/auth/dev', {
   preHandler: rateLimit('auth-dev', 5, 15 * 60 * 1000, 'Çok fazla geliştirici giriş denemesi. Daha sonra tekrar dene.'),
@@ -91,11 +103,14 @@ app.post('/auth/dev', {
     return reply.code(403).send({ error: 'Bu e-posta Dev Platform için yetkilendirilmemiş.' });
   const name = typeof b.name === 'string' && b.name.trim() ? b.name.trim().slice(0, 120) : email;
   const u = upsertUser(email, name);
-  return { token: signToken(u.id, 'session', SESSION), user: u };
+  return {
+    token: signToken(u.id, 'session', SESSION),
+    user: { id: u.id, email: u.email, name: u.name, createdAt: u.createdAt },
+  };
 });
 
 
-const PUBLIC = new Set(['/', '/app.js', '/collaboration', '/collaboration.js', '/collaboration.css', '/health', '/config', '/auth/google', '/auth/dev', '/auth/github/callback']);
+const PUBLIC = new Set(['/', '/app.js', '/collaboration', '/collaboration.js', '/collaboration.css', '/health', '/config', '/auth/google', '/auth/google/nonce', '/auth/dev', '/auth/github/callback']);
 app.addHook('preHandler', async (req, reply) => {
   const url = req.url.split('?')[0];
   if (req.method === 'OPTIONS' || PUBLIC.has(url) || url.startsWith('/share/')) return;
@@ -112,6 +127,34 @@ app.addHook('preHandler', async (req, reply) => {
   (req as any).bridgeInstanceLabel = v.instanceLabel ?? 'Eski Chrome bağlantısı';
   const p = req.params as any;
   if (p?.owner && (!safe.test(p.owner) || !safe.test(p.repo))) return reply.code(400).send({ error: 'Geçersiz depo adı' });
+});
+
+app.post('/auth/google/link', {
+  preHandler: rateLimit('auth-google-link', 10, 10 * 60 * 1000, 'Çok fazla Google hesap bağlama denemesi. Daha sonra tekrar dene.'),
+}, async (req, reply) => {
+  const body = req.body as { idToken?: unknown; nonce?: unknown } | null;
+  if (!body || typeof body.idToken !== 'string' || body.idToken.length > 10000 ||
+      typeof body.nonce !== 'string' || body.nonce.length > 256) {
+    return reply.code(400).send({ error: 'INVALID_GOOGLE_TOKEN', message: 'Google hesabı doğrulanamadı.' });
+  }
+  const googleIdentity = await verifyGoogle(body.idToken, body.nonce);
+  if (!googleIdentity) {
+    return reply.code(401).send({ error: 'GOOGLE_AUTH_FAILED', message: 'Google hesabının doğrulaması geçersiz veya süresi dolmuş.' });
+  }
+  if (config.allowedEmails.length && !config.allowedEmails.includes(googleIdentity.email)) {
+    return reply.code(403).send({ error: 'Bu Google hesabının e-posta adresi Dev Platform için yetkilendirilmemiş.' });
+  }
+  try {
+    const user = linkGoogleAccount(uid(req), googleIdentity.sub, googleIdentity.email, googleIdentity.name);
+    return {
+      user: {
+        id: user.id, email: user.email, name: user.name,
+        createdAt: user.createdAt, googleConnected: true,
+      },
+    };
+  } catch (error) {
+    return reply.code(409).send({ error: (error as Error).message });
+  }
 });
 
 app.post('/auth/github/start', {
@@ -163,7 +206,10 @@ app.delete('/auth/github', async (req) => {
   return { connected: false };
 });
 
-app.get('/me', async (req) => getUser(uid(req)));
+app.get('/me', async (req) => {
+  const user = getUser(uid(req));
+  return user ? { id: user.id, email: user.email, name: user.name, createdAt: user.createdAt, googleConnected: !!user.googleSub } : null;
+});
 app.post('/auth/extension-token', {
   preHandler: rateLimit('issue-extension-token', 10, 60 * 60 * 1000, 'Saatlik Chrome anahtarı oluşturma sınırına ulaşıldı.'),
 }, async (req, reply) => {

@@ -105,15 +105,35 @@ Sunucu varsayılan olarak `http://localhost:3000` adresinde açılır. Tarayıc�
 - Oturum ve köprü anahtarları HMAC imzalıdır. GitHub OAuth `state` değeri tek kullanımlıdır ve sunucu yeniden başlarsa eski OAuth işlemi yeniden başlatılmalıdır.
 - Geliştirici girişi yalnızca `NODE_ENV=development` iken kullanılabilir; internet erişimine açık sistemde kapalı tut.
 
-### Google ile giriş
+### Gerçek Google hesabıyla giriş
 
-Google Cloud Console'da bir **OAuth Client ID / Web application** oluştur. Uygulamanın yayınlanacağı adresi Authorized JavaScript origins listesine ekle ve üretilen Client ID'yi `GOOGLE_CLIENT_ID` alanına yaz. İzin verilen e-posta adreslerini sınırlamak için `ALLOWED_EMAILS` alanına virgülle ayırarak ekle. Boş bırakırsan doğrulanmış Google hesabı olan kişiler kayıt olabilir.
+Dev Platform, Google Identity Services ile gerçek Google hesabından giriş yapar. Kullanıcı Google'ın kendi penceresinde hesabını seçer; sunucu Google'dan gelen imzalı ID token'ı resmi `google-auth-library` ile doğrular. E-posta alanına adres yazmak gerçek Google doğrulaması değildir ve üretim girişinde kullanılmamalıdır.
 
-Yerel deneme için Google ayarı yapmadan:
-- `NODE_ENV=development`
-- `ALLOW_DEV_LOGIN=1`
+1. [Google Cloud Console](https://console.cloud.google.com/) içinde bir proje oluştur veya mevcut projeyi seç.
+2. Google Auth Platform / OAuth consent screen bölümünde uygulama adını, destek e-postasını ve istenen kullanıcı tipini ayarla. Uygulama test modundaysa kullanacağın Google hesaplarını **Test users** listesine ekle.
+3. Clients bölümünde **Create client → Web application** seç. Bir ad belirle.
+4. **Authorized JavaScript origins** listesine uygulamanın tam origin'lerini ekle:
+   - Yerel: `http://localhost:3000`
+   - Yerel alternatif: `http://127.0.0.1:3000`
+   - Üretim: `https://SENIN-DOMAININ`
+   Buraya yol (`/auth/google`) yazılmaz; yalnızca şema, alan adı ve gerekiyorsa port yazılır.
+5. Oluşturulan **Client ID** değerini sunucu ortamındaki `GOOGLE_CLIENT_ID` alanına yaz. Popup tabanlı Google Identity Services akışı için Client ID yeterlidir; bu akışta Client Secret kullanılmaz.
+6. `ALLOW_DEV_LOGIN=0` bırak. İstersen kayıt olabilecek kullanıcıları `ALLOWED_EMAILS` içinde virgülle ayırarak sınırla. Boş bırakılırsa Google tarafından doğrulanmış hesaplarla kayıt mümkün olur.
+7. Sunucuyu yeniden başlat ve Dev Platform'u aynı izin verdiğin origin üzerinden aç.
 
-değerlerini kullanabilirsin. Bu geliştirici girişi internete açık üretim sisteminde etkinleştirilmemelidir.
+Örnek `server/.env`:
+
+```env
+GOOGLE_CLIENT_ID=123456789-example.apps.googleusercontent.com
+ALLOW_DEV_LOGIN=0
+ALLOWED_EMAILS=
+```
+
+Bu sistem Google parolanı Dev Platform'a göndermez. Google hesabını Google'ın kendi penceresinde doğrular; Dev Platform yalnızca imzalı kimlik bilgisini alır ve kendi oturumunu oluşturur. Sunucu ayrıca her giriş denemesi için tek kullanımlık nonce doğrular.
+
+Daha önce e-posta ile oluşturulmuş bir hesabın oturumu açıksa, Google Client ID etkinleştirildiğinde yeni kullanıcı oluşturmak yerine **Google hesabını bağla** adımı çıkar. Google kimliği mevcut kullanıcıya bağlanır; sohbetler, projeler ve kullanıcıya ait kayıtlar aynı Dev Platform kullanıcı kimliğinde kalır. Google hesabı başka bir Dev Platform kullanıcısına bağlıysa bağlantı reddedilir.
+
+Yerel geliştirme sırasında Google istemcisi henüz tanımlı değilse ve `ALLOW_DEV_LOGIN=1` ise e-posta alanı yalnızca açıkça işaretlenmiş geliştirme modu olarak görünür. Bu mod gerçek hesap doğrulaması yapmaz ve Google Client ID tanımlandığında otomatik kapanır. Üretimde kesinlikle kapalı tutulmalıdır.
 
 ## 5. GitHub hesabını bağlama
 

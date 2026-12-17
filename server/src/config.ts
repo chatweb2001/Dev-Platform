@@ -63,7 +63,7 @@ export const config = {
   githubOAuthClientSecret: e.GITHUB_OAUTH_CLIENT_SECRET ?? '',
   githubOAuthCallbackUrl: e.GITHUB_OAUTH_CALLBACK_URL ?? `http://localhost:${port}/auth/github/callback`,
   githubOAuthScope: e.GITHUB_OAUTH_SCOPE ?? 'public_repo',
-  allowDevLogin: e.ALLOW_DEV_LOGIN === '1' && e.NODE_ENV !== 'production',
+  allowDevLogin: e.ALLOW_DEV_LOGIN === '1' && e.NODE_ENV !== 'production' && !e.GOOGLE_CLIENT_ID?.trim(),
   concurrency: positiveInteger(e.TASK_CONCURRENCY, 2, 'TASK_CONCURRENCY', 32),
   bridgeTimeoutMs: positiveInteger(e.BRIDGE_TIMEOUT_MS, 1800000, 'BRIDGE_TIMEOUT_MS', 7200000),
   bridgeLeaseMs: positiveInteger(e.BRIDGE_LEASE_MS, 600000, 'BRIDGE_LEASE_MS', 3600000),
