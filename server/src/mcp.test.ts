@@ -14,7 +14,7 @@ test('MCP tools list exposes read and task tools without write/commit tools', as
   assert.equal(names.some(name => /commit|write|delete/i.test(name)), false);
 });
 
-test('MCP rejects unsupported methods and malformed JSON-RPC messages', async () => {
+test('MCP accepts initialized notifications without a JSON-RPC id', async () => {\n  const result = await handleMcpMessage('user-1', { jsonrpc: '2.0', method: 'notifications/initialized' });\n  assert.equal(result, null);\n});\n\ntest('MCP rejects unsupported methods and malformed JSON-RPC messages', async () => {
   const unsupported = await handleMcpMessage('user-1', { jsonrpc: '2.0', id: 2, method: 'unknown/method' });
   assert.equal(unsupported?.error?.code, -32601);
   const malformed = await handleMcpMessage('user-1', { method: 'initialize' });
