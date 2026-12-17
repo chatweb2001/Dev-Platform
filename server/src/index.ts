@@ -89,34 +89,6 @@ app.post('/auth/google', {
     user: { id: user.id, email: user.email, name: user.name, createdAt: user.createdAt },
   };
 });
-app.post('/auth/google/link', {
-  preHandler: rateLimit('auth-google-link', 10, 10 * 60 * 1000, 'Çok fazla Google hesap bağlama denemesi. Daha sonra tekrar dene.'),
-}, async (req, reply) => {
-  const body = req.body as { idToken?: unknown; nonce?: unknown } | null;
-  if (!body || typeof body.idToken !== 'string' || body.idToken.length > 10000 ||
-      typeof body.nonce !== 'string' || body.nonce.length > 256) {
-    return reply.code(400).send({ error: 'INVALID_GOOGLE_TOKEN', message: 'Google hesabı doğrulanamadı.' });
-  }
-  const googleIdentity = await verifyGoogle(body.idToken, body.nonce);
-  if (!googleIdentity) {
-    return reply.code(401).send({ error: 'GOOGLE_AUTH_FAILED', message: 'Google hesabının doğrulaması geçersiz veya süresi dolmuş.' });
-  }
-  if (config.allowedEmails.length && !config.allowedEmails.includes(googleIdentity.email)) {
-    return reply.code(403).send({ error: 'Bu Google hesabının e-posta adresi Dev Platform için yetkilendirilmemiş.' });
-  }
-  try {
-    const user = linkGoogleAccount(uid(req), googleIdentity.sub, googleIdentity.email, googleIdentity.name);
-    return {
-      user: {
-        id: user.id, email: user.email, name: user.name,
-        createdAt: user.createdAt, googleConnected: true,
-      },
-    };
-  } catch (error) {
-    return reply.code(409).send({ error: (error as Error).message });
-  }
-});
-
 app.post('/auth/dev', {
   preHandler: rateLimit('auth-dev', 5, 15 * 60 * 1000, 'Çok fazla geliştirici giriş denemesi. Daha sonra tekrar dene.'),
 }, async (req, reply) => {
@@ -155,6 +127,34 @@ app.addHook('preHandler', async (req, reply) => {
   (req as any).bridgeInstanceLabel = v.instanceLabel ?? 'Eski Chrome bağlantısı';
   const p = req.params as any;
   if (p?.owner && (!safe.test(p.owner) || !safe.test(p.repo))) return reply.code(400).send({ error: 'Geçersiz depo adı' });
+});
+
+app.post('/auth/google/link', {
+  preHandler: rateLimit('auth-google-link', 10, 10 * 60 * 1000, 'Çok fazla Google hesap bağlama denemesi. Daha sonra tekrar dene.'),
+}, async (req, reply) => {
+  const body = req.body as { idToken?: unknown; nonce?: unknown } | null;
+  if (!body || typeof body.idToken !== 'string' || body.idToken.length > 10000 ||
+      typeof body.nonce !== 'string' || body.nonce.length > 256) {
+    return reply.code(400).send({ error: 'INVALID_GOOGLE_TOKEN', message: 'Google hesabı doğrulanamadı.' });
+  }
+  const googleIdentity = await verifyGoogle(body.idToken, body.nonce);
+  if (!googleIdentity) {
+    return reply.code(401).send({ error: 'GOOGLE_AUTH_FAILED', message: 'Google hesabının doğrulaması geçersiz veya süresi dolmuş.' });
+  }
+  if (config.allowedEmails.length && !config.allowedEmails.includes(googleIdentity.email)) {
+    return reply.code(403).send({ error: 'Bu Google hesabının e-posta adresi Dev Platform için yetkilendirilmemiş.' });
+  }
+  try {
+    const user = linkGoogleAccount(uid(req), googleIdentity.sub, googleIdentity.email, googleIdentity.name);
+    return {
+      user: {
+        id: user.id, email: user.email, name: user.name,
+        createdAt: user.createdAt, googleConnected: true,
+      },
+    };
+  } catch (error) {
+    return reply.code(409).send({ error: (error as Error).message });
+  }
 });
 
 app.post('/auth/github/start', {
