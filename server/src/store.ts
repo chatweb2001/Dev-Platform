@@ -78,6 +78,29 @@ export function upsertGoogleUser(googleSub: string, email: string, name: string,
   save();
   return user;
 }
+export function linkGoogleAccount(userId: string, googleSub: string, email: string, name: string): User {
+  const user = db.users[userId];
+  if (!user) throw new Error('Dev Platform hesabı bulunamadı.');
+  if (typeof googleSub !== 'string' || !googleSub.trim() || googleSub.length > 255) {
+    throw new Error('Geçerli Google hesap kimliği gerekli.');
+  }
+  const linkedElsewhere = Object.values(db.users).find(item =>
+    item.googleSub === googleSub && item.id !== userId
+  );
+  if (linkedElsewhere) {
+    throw new Error('Bu Google hesabı başka bir Dev Platform hesabına bağlı.');
+  }
+  if (user.googleSub && user.googleSub !== googleSub) {
+    throw new Error('Bu Dev Platform hesabına zaten başka bir Google hesabı bağlı.');
+  }
+
+  user.googleSub = googleSub;
+  user.email = email.trim().toLowerCase();
+  user.name = name;
+  save();
+  return user;
+}
+
 export const getUser = (id: string) => db.users[id];
 
 export function createChat(userId: string, title?: string, repo?: string): Chat {
