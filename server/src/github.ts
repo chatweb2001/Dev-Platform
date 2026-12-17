@@ -95,3 +95,19 @@ export async function commitFiles(owner: string, repo: string, branch: string, m
   await gh(userId, `${base}/git/refs/heads/${refPath}`, { method: 'PATCH', body: JSON.stringify({ sha: commit.sha }) });
   return { commit: commit.sha as string, url: `https://github.com/${owner}/${repo}/commit/${commit.sha}` };
 }
+
+/** Kullanıcının OAuth ile bağladığı GitHub hesabında erişebildiği depolar. */
+export async function listGithubRepos(userId: string) {
+  if (!readGithubToken(userId)) return [];
+  const repos = await gh(userId, '/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member');
+  return (repos as any[]).map(repo => ({
+    id: repo.id as number,
+    fullName: repo.full_name as string,
+    name: repo.name as string,
+    owner: repo.owner?.login as string,
+    private: !!repo.private,
+    defaultBranch: repo.default_branch as string,
+    canWrite: !!repo.permissions?.push,
+    htmlUrl: repo.html_url as string,
+  }));
+}
