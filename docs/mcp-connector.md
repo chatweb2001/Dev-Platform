@@ -37,7 +37,9 @@ A local `http://127.0.0.1:3000/mcp` URL is not reachable from Claude's cloud con
 - `create_project_task`: queue a task for an AI provider already connected to this Dev-Platform user. Tasks are read-only; this tool does not authorize edits or commits.
 - `get_project_task_status`: inspect a task owned by the authenticated user.
 
-Browser requests that include an `Origin` header are accepted only from the configured `WEB_ORIGINS`; server-to-server MCP requests without `Origin` are accepted. This is an additional DNS-rebinding protection.\n\nAll repository and task access is scoped to the Dev-Platform account represented by the integration token. GitHub OAuth credentials stay on the server and are never returned to the MCP client.
+Browser requests that include an `Origin` header are accepted only from the configured `WEB_ORIGINS`; server-to-server MCP requests without `Origin` are accepted. This is an additional DNS-rebinding protection.
+
+All repository and task access is scoped to the Dev-Platform account represented by the integration token. GitHub OAuth credentials stay on the server and are never returned to the MCP client.
 
 ## Protocol
 
