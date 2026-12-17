@@ -121,8 +121,8 @@ app.addHook('preHandler', async (req, reply) => {
   if (url.startsWith('/ai-accounts') && v.kind !== 'session') {
     return reply.code(403).send({ error: 'AI API hesaplarını yalnızca web oturumundan yönetebilirsin.' });
   }
-  if (v.kind === 'integration' && (url.startsWith('/auth/') || url.startsWith('/bridge/')))
-    return reply.code(403).send({ error: 'Entegrasyon anahtarı bu kimlik doğrulama veya Chrome köprü rotasına erişemez.' });
+  if (v.kind === 'integration' && url !== '/mcp')
+    return reply.code(403).send({ error: 'Entegrasyon anahtarı yalnızca /mcp uç noktasına erişebilir.' });
   (req as any).uid = v.uid;
   (req as any).bridgeInstanceId = v.instanceId ?? 'legacy';
   (req as any).bridgeInstanceLabel = v.instanceLabel ?? 'Eski Chrome bağlantısı';
@@ -870,7 +870,16 @@ app.get('/tasks/:id/events', async (req, reply) => {
   };
 });
 
-// ---- Uzak Model Context Protocol (MCP) bağlayıcısı ----\napp.post('/mcp', async (req, reply) => {\n  const message = req.body;\n  const result = await handleMcpMessage(uid(req), message);\n  if (result === null) return reply.code(202).send();\n  return reply.type('application/json; charset=utf-8').send(result);\n});\n\n// ---- Chrome eklentisi köprüsü ----
+// ---- Uzak Model Context Protocol (MCP) bağlayıcısı ----
+app.post('/mcp', async (req, reply) => {
+  const message = req.body;
+  const result = await handleMcpMessage(uid(req), message);
+  if (result === null) return reply.code(202).send();
+  return reply.type('application/json; charset=utf-8').send(result);
+});
+
+// ---- Chrome eklentisi köprüsü ----
+
 app.post('/bridge/heartbeat', async (req, reply) => {
   const body = req.body as { sites?: unknown } | null;
   if (!body || !Array.isArray(body.sites) || body.sites.length > BRIDGE_SITES.length ||
