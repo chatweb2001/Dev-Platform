@@ -10,7 +10,8 @@ Dev-Platform exposes a stateless remote Model Context Protocol endpoint:
 2. Click **MCP bağlayıcısı** in the top bar.
 3. Copy the MCP URL and the generated API key. The key expires after 90 days.
 4. Keep the key private. It is scoped to the MCP endpoint only; it cannot call the web app, GitHub OAuth, or Chrome bridge routes.
-5. Per-token revocation is not yet implemented. Rotating the session signing secret invalidates all existing session, extension, and integration tokens.
+5. Only one MCP key can be active per Dev-Platform account. Generating a replacement immediately invalidates the previous key.
+6. Use **MCP bağlantısını iptal et** in the workspace to revoke the active key at any time. Revocation is persisted across server restarts.
 
 Configure the client to send:
 
@@ -40,4 +41,4 @@ Browser requests that include an `Origin` header are accepted only from the conf
 
 ## Protocol
 
-The server supports JSON-RPC over stateless Streamable HTTP POST, MCP initialization, ping, tool discovery, and tool calls. It does not create MCP sessions or implement server-sent event streaming. Write/commit tools and OAuth authorization-code discovery are not included in this first release.
+The server supports the current stateless Streamable HTTP revision (2026-07-28): POST-only JSON responses, per-request protocol metadata, and validation of the `MCP-Protocol-Version`, `Mcp-Method`, and `Mcp-Name` headers. It also accepts legacy initialize-based clients using protocol versions 2025-03-26, 2025-06-18, and 2025-11-25. The server intentionally does not create protocol sessions or open standalone SSE streams; JSON responses are supported by Streamable HTTP. Requests with a disallowed browser `Origin` are rejected. Write/commit tools and OAuth authorization-code discovery are not included in this first release.
