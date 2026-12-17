@@ -26,11 +26,18 @@ function headerValue(headers: McpHttpHeaders, name: string): string {
   return Array.isArray(value) ? value[0] ?? '' : value ?? '';
 }
 
-function transportError(message: unknown, statusCode: number, text: string): McpHttpValidationError {
+function transportError(message: unknown, statusCode: number, text: string, code = -32020, data?: unknown): McpHttpValidationError {
   const id = isRecord(message) && (typeof message.id === 'string' || typeof message.id === 'number' || message.id === null)
     ? message.id as string | number | null : null;
-  return { statusCode, response: { jsonrpc: '2.0', id, error: { code: -32020, message: text } } };
+  return {
+    statusCode,
+    response: { jsonrpc: '2.0', id, error: { code, message: text, ...(data === undefined ? {} : { data }) } },
+  };
 }
+
+const serverInfo = { name: 'dev-platform', version: '1.0.0' };
+const serverResultMeta = { 'io.modelcontextprotocol/serverInfo': serverInfo };
+const serverInstructions = 'Dev-Platform araçları yalnızca bu Dev-Platform hesabının kendi GitHub ve AI bağlantılarını kullanır. Dosya okuma güvenli yol filtrelerini uygular. AI görevleri kuyruğa gönderilir; MCP üzerinden dosya yazma veya commit yetkisi verilmez.';
 
 function decodeMcpName(value: string): string | null {
   if (value.startsWith('=?base64?') && value.endsWith('?=')) {
@@ -39,7 +46,7 @@ function decodeMcpName(value: string): string | null {
     const decoded = Buffer.from(encoded, 'base64').toString('utf8');
     return Buffer.from(decoded, 'utf8').toString('base64') === encoded ? decoded : null;
   }
-  if (/[\u0000-\u001F\u007F]/.test(value) || value !== value.trim()) return null;
+  if (/[\u0000-\u001F\u007F-\uFFFF]/.test(value) || value !== value.trim()) return null;
   return value;
 }
 
@@ -60,10 +67,22 @@ export function validateMcpHttpRequest(message: unknown, headers: McpHttpHeaders
   const params = isRecord(message.params) ? message.params : {};
   const method = message.method;
   const version = headerValue(headers, 'mcp-protocol-version');
+
+  // notifications/initialized belongs only to the pre-2026 initialize flow.
+  // The 2026-07-28 HTTP transport has no client notification messages.
+  if (!Object.prototype.hasOwnProperty.call(message, 'id')) {
+    if (method === 'notifications/initialized' &&
+        (!version || (MCP_LEGACY_PROTOCOL_VERSIONS as readonly string[]).includes(version))) return null;
+    return transportError(message, 400, 'Bu MCP HTTP sürümünde istemci bildirimi desteklenmiyor.');
+  }
+
   if (version === MCP_PROTOCOL_VERSION) {
     const meta = isRecord(params._meta) ? params._meta : {};
     if (meta['io.modelcontextprotocol/protocolVersion'] !== version) {
       return transportError(message, 400, 'MCP-Protocol-Version başlığı ile JSON-RPC _meta sürümü eşleşmiyor.');
+    }
+    if (!isRecord(meta['io.modelcontextprotocol/clientCapabilities'])) {
+      return transportError(message, 400, 'Modern MCP isteğinde clientCapabilities nesnesi zorunludur.', -32602);
     }
     if (headerValue(headers, 'mcp-method') !== method) {
       return transportError(message, 400, 'Mcp-Method başlığı istek method alanıyla eşleşmiyor.');
@@ -80,17 +99,28 @@ export function validateMcpHttpRequest(message: unknown, headers: McpHttpHeaders
   }
 
   if (version && (MCP_LEGACY_PROTOCOL_VERSIONS as readonly string[]).includes(version)) return null;
-  if (!version && method === 'initialize') {
-    const requested = params.protocolVersion;
-    if (typeof requested === 'string' &&
-        (requested === MCP_PROTOCOL_VERSION || (MCP_LEGACY_PROTOCOL_VERSIONS as readonly string[]).includes(requested))) return null;
+
+  // Only 2025-03-26 predates MCP-Protocol-Version. Later legacy revisions
+  // require the version header but do not require modern per-request metadata.
+  if (!version && method === 'initialize' && params.protocolVersion === '2025-03-26') return null;
+
+  const meta = isRecord(params._meta) ? params._meta : {};
+  const requested = version || (typeof meta['io.modelcontextprotocol/protocolVersion'] === 'string'
+    ? meta['io.modelcontextprotocol/protocolVersion'] as string
+    : typeof params.protocolVersion === 'string' ? params.protocolVersion : '');
+  if (!version && requested) {
+    return transportError(message, 400, 'MCP-Protocol-Version başlığı eksik veya desteklenmiyor.', -32020);
   }
-  return transportError(message, 400, 'Desteklenmeyen veya eksik MCP protokol sürümü.');
+  return transportError(message, 400, 'İstenen MCP protokol sürümü desteklenmiyor.', -32022, {
+    supported: [MCP_PROTOCOL_VERSION, ...MCP_LEGACY_PROTOCOL_VERSIONS],
+    requested,
+  });
 }
 
 export function mcpTools() {
   return [
     tool('list_github_repositories', 'Bağlı GitHub hesabının erişebildiği depoları listeler. Özel depolar yalnızca hesap sahibinin OAuth izni varsa görünür.', {}),
+    tool('list_ai_providers', 'Bu Dev-Platform hesabına bağlı ve görev göndermeye uygun AI API/Chrome bağlantılarını listeler. API anahtarlarını döndürmez.', {}),
     tool('get_repository_tree', 'Bir GitHub deposunun güvenli dosya ağacını listeler. Gizli anahtar ve credential yolları sunucu tarafından filtrelenir.', { repository: repoSchema, ref: { type: 'string', description: 'İsteğe bağlı dal veya commit' } }, ['repository']),
     tool('read_repository_file', 'GitHub deposundaki tek bir metin dosyasını okur. .env, özel anahtar ve gizli credential dosyaları engellenir.', { repository: repoSchema, path: pathSchema, ref: { type: 'string', description: 'İsteğe bağlı dal; varsayılan dal kullanılır' } }, ['repository', 'path']),
     tool('create_project_task', 'Dev-Platform kuyruğunda seçilen AI sağlayıcısına proje görevi gönderir. Dosya değiştirme veya commit yetkisi vermez.', {
@@ -121,6 +151,10 @@ function parseRepo(value: string): [string, string] {
 export async function callMcpTool(userId: string, name: string, input: unknown) {
   if (!isRecord(input)) throw new Error('Araç girdisi JSON nesnesi olmalı.');
   switch (name) {
+    case 'list_ai_providers': {
+      const providers = listProviders(userId).map(({ id, label, kind, connected, available }) => ({ id, label, kind, connected, available }));
+      return { content: textContent(providers), structuredContent: { providers } };
+    }
     case 'list_github_repositories': {
       const repositories = await listGithubRepos(userId);
       return { content: textContent(repositories), structuredContent: { repositories } };
@@ -217,39 +251,56 @@ export async function handleMcpMessage(userId: string, message: unknown): Promis
   }
   const id = message.id as string | number | null;
   const params = isRecord(message.params) ? message.params : {};
+  const meta = isRecord(params._meta) ? params._meta : {};
+  const requestedVersion = typeof meta['io.modelcontextprotocol/protocolVersion'] === 'string'
+    ? meta['io.modelcontextprotocol/protocolVersion']
+    : typeof params.protocolVersion === 'string' ? params.protocolVersion : '';
+  const isModernRequest = requestedVersion === MCP_PROTOCOL_VERSION;
   try {
     switch (message.method) {
-      case 'initialize': {
-        const requestedVersion = typeof params.protocolVersion === 'string' ? params.protocolVersion : '';
-        const negotiatedVersion = requestedVersion === MCP_PROTOCOL_VERSION || (MCP_LEGACY_PROTOCOL_VERSIONS as readonly string[]).includes(requestedVersion)
-          ? requestedVersion : MCP_PROTOCOL_VERSION;
+      case 'server/discover':
+        if (!isModernRequest) return { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found: server/discover' } };
         return { jsonrpc: '2.0', id, result: {
-          protocolVersion: negotiatedVersion,
+          resultType: 'complete',
+          supportedVersions: [MCP_PROTOCOL_VERSION],
+          capabilities: { tools: {} },
+          _meta: serverResultMeta,
+          instructions: serverInstructions,
+          ttlMs: 3600000,
+          cacheScope: 'public',
+        } };
+      case 'initialize': {
+        if (isModernRequest) return { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found: initialize' } };
+        if (!(MCP_LEGACY_PROTOCOL_VERSIONS as readonly string[]).includes(requestedVersion)) {
+          return { jsonrpc: '2.0', id, error: { code: -32022, message: 'Desteklenmeyen MCP protokol sürümü.', data: { supported: [MCP_PROTOCOL_VERSION, ...MCP_LEGACY_PROTOCOL_VERSIONS], requested: requestedVersion } } };
+        }
+        return { jsonrpc: '2.0', id, result: {
+          protocolVersion: requestedVersion,
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: 'dev-platform', version: '1.0.0' },
-          instructions: 'Dev-Platform MCP araçları yalnızca kimliği doğrulanmış kullanıcının kendi GitHub ve Dev-Platform erişimleriyle çalışır. Dosya okuma gizli yolları filtreler. Görev araçları otomatik commit veya dosya yazma yetkisi vermez.',
+          serverInfo,
+          instructions: serverInstructions,
         } };
       }
       case 'ping':
-        return { jsonrpc: '2.0', id, result: {} };
+        return { jsonrpc: '2.0', id, result: { _meta: serverResultMeta } };
       case 'tools/list':
-        return { jsonrpc: '2.0', id, result: { tools: mcpTools() } };
+        return { jsonrpc: '2.0', id, result: { tools: mcpTools(), _meta: serverResultMeta, ttlMs: 60000, cacheScope: 'public' } };
       case 'tools/call': {
         const name = params.name;
         if (typeof name !== 'string') return { jsonrpc: '2.0', id, error: { code: -32602, message: 'Araç adı gerekli.' } };
         const result = await callMcpTool(userId, name, params.arguments ?? {});
-        return { jsonrpc: '2.0', id, result: { ...result, isError: false } };
+        return { jsonrpc: '2.0', id, result: { ...result, isError: false, _meta: serverResultMeta } };
       }
       case 'resources/list':
-        return { jsonrpc: '2.0', id, result: { resources: [] } };
+        return { jsonrpc: '2.0', id, result: { resources: [], _meta: serverResultMeta, ttlMs: 60000, cacheScope: 'public' } };
       case 'prompts/list':
-        return { jsonrpc: '2.0', id, result: { prompts: [] } };
+        return { jsonrpc: '2.0', id, result: { prompts: [], _meta: serverResultMeta, ttlMs: 60000, cacheScope: 'public' } };
       default:
         return { jsonrpc: '2.0', id, error: { code: -32601, message: `Desteklenmeyen MCP metodu: ${message.method}` } };
     }
   } catch (error) {
     if (message.method === 'tools/call') {
-      return { jsonrpc: '2.0', id, result: { content: textContent((error as Error).message), isError: true } };
+      return { jsonrpc: '2.0', id, result: { content: textContent((error as Error).message), isError: true, _meta: serverResultMeta } };
     }
     return { jsonrpc: '2.0', id, error: { code: -32603, message: (error as Error).message || 'MCP sunucu hatası.' } };
   }
