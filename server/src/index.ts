@@ -871,6 +871,7 @@ app.get('/tasks/:id/events', async (req, reply) => {
 });
 
 // ---- Uzak Model Context Protocol (MCP) bağlayıcısı ----
+app.get('/mcp', async (_req, reply) => reply.code(405).header('allow', 'POST').send({ error: 'MCP endpoint yalnızca POST isteklerini kabul eder.' }));
 app.post('/mcp', async (req, reply) => {
   const message = req.body;
   const result = await handleMcpMessage(uid(req), message);
