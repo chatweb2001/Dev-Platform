@@ -131,6 +131,8 @@ ALLOWED_EMAILS=
 
 Bu sistem Google parolanı Dev Platform'a göndermez. Google hesabını Google'ın kendi penceresinde doğrular; Dev Platform yalnızca imzalı kimlik bilgisini alır ve kendi oturumunu oluşturur. Sunucu ayrıca her giriş denemesi için tek kullanımlık nonce doğrular.
 
+Daha önce e-posta ile oluşturulmuş bir hesabın oturumu açıksa, Google Client ID etkinleştirildiğinde yeni kullanıcı oluşturmak yerine **Google hesabını bağla** adımı çıkar. Google kimliği mevcut kullanıcıya bağlanır; sohbetler, projeler ve kullanıcıya ait kayıtlar aynı Dev Platform kullanıcı kimliğinde kalır. Google hesabı başka bir Dev Platform kullanıcısına bağlıysa bağlantı reddedilir.
+
 Yerel geliştirme sırasında Google istemcisi henüz tanımlı değilse ve `ALLOW_DEV_LOGIN=1` ise e-posta alanı yalnızca açıkça işaretlenmiş geliştirme modu olarak görünür. Bu mod gerçek hesap doğrulaması yapmaz ve Google Client ID tanımlandığında otomatik kapanır. Üretimde kesinlikle kapalı tutulmalıdır.
 
 ## 5. GitHub hesabını bağlama
