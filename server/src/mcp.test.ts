@@ -91,6 +91,14 @@ test('current Streamable HTTP rejects missing or mismatched metadata headers', (
     'mcp-name': 'list_github_repositories',
   });
   assert.equal(mismatch?.response.error?.code, -32020);
+  const versionMismatch = validateMcpHttpRequest({
+    jsonrpc: '2.0', id: 17, method: 'tools/list',
+    params: { _meta: { 'io.modelcontextprotocol/protocolVersion': MCP_PROTOCOL_VERSION } },
+  }, {
+    accept: 'application/json, text/event-stream',
+    'mcp-protocol-version': '2025-11-25',
+  });
+  assert.equal(versionMismatch?.response.error?.code, -32020);
 });
 
 test('modern notifications are acknowledged without requiring the standard headers', () => {
