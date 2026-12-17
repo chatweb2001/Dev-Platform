@@ -4,7 +4,7 @@ import path from 'node:path';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import { createGoogleNonce, signOAuthState, signToken, verifyGoogle, verifyOAuthState, verifyToken } from './auth.js';
-import { BRIDGE_SITES, closeBridge, isBridgeSite, pendingBridge, pullBridge, pushBridge, touchBridge } from './bridge.js';
+import { BRIDGE_SITES, closeBridge, isBridgeSite, pendingBridge, pullBridge, pushBridge, touchBridge, waitForBridgePull } from './bridge.js';
 import { rateLimit } from './rate-limit.js';
 import { config } from './config.js';
 import { commitFiles, fileUrl, getAccess, getFile, getTree, githubProfile, listGithubRepos } from './github.js';
@@ -918,7 +918,14 @@ app.get('/bridge/pull', async (req, reply) => {
   if (sites.length > BRIDGE_SITES.length || sites.some(site => !isBridgeSite(site))) {
     return reply.code(400).send({ error: 'INVALID_BRIDGE_SITES' });
   }
-  const job = pullBridge(uid(req), bridgeInstanceId(req), sites);
+  const rawWait = (req.query as any).waitMs ?? 0;
+  const waitMs = Number(rawWait);
+  if (!Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > 25000) {
+    return reply.code(400).send({ error: 'INVALID_WAIT_DURATION' });
+  }
+  const job = waitMs
+    ? await waitForBridgePull(uid(req), bridgeInstanceId(req), sites, waitMs)
+    : pullBridge(uid(req), bridgeInstanceId(req), sites);
   return job ?? reply.code(204).send();
 });
 app.post('/bridge/push', async (req, reply) => {
