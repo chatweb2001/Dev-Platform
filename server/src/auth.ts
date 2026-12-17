@@ -109,7 +109,7 @@ export async function verifyGoogle(
         !['accounts.google.com', 'https://accounts.google.com'].includes(payload.iss ?? '') ||
         typeof payload.sub !== 'string' || !payload.sub.trim() || payload.sub.length > 255 ||
         payload.nonce !== nonce || payload.email_verified !== true ||
-        typeof payload.email !== 'string' || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(payload.email)) return null;
+        typeof payload.email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email)) return null;
 
     // The challenge was claimed before verification, so it cannot be replayed.
     return {
