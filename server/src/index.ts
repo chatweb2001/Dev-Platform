@@ -180,7 +180,7 @@ app.delete('/auth/github', async (req) => {
 
 app.get('/me', async (req) => {
   const user = getUser(uid(req));
-  return user ? { id: user.id, email: user.email, name: user.name, createdAt: user.createdAt } : null;
+  return user ? { id: user.id, email: user.email, name: user.name, createdAt: user.createdAt, googleConnected: !!user.googleSub } : null;
 });
 app.post('/auth/extension-token', {
   preHandler: rateLimit('issue-extension-token', 10, 60 * 60 * 1000, 'Saatlik Chrome anahtarı oluşturma sınırına ulaşıldı.'),
