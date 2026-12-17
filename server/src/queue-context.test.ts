@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { selectSharedContextFiles } from './queue.js';
+import { selectSharedContextFiles } from './context-files.js';
 
 test('shared context prioritizes project documentation and entry points', () => {
   const selected = selectSharedContextFiles([
