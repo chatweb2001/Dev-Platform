@@ -187,9 +187,9 @@ test('unknown protocol versions return UnsupportedProtocolVersionError', () => {
   });
 });
 
-test('modern MCP notification messages are not accepted over Streamable HTTP', () => {
+test('modern notification POSTs are accepted without standard headers', () => {
   const result = validateMcpHttpRequest({
     jsonrpc: '2.0', method: 'notifications/initialized',
-  }, { accept: 'application/json, text/event-stream', 'mcp-protocol-version': MCP_PROTOCOL_VERSION });
-  assert.equal(result?.statusCode, 400);
+  }, {});
+  assert.equal(result, null);
 });
