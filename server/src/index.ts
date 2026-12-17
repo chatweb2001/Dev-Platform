@@ -15,7 +15,7 @@ import { enqueue, resumeUnfinished } from './queue.js';
 import { addMessage, createChat, createTask, deleteChat, findTaskByClientRequest, flushStore, getChat, getTask, getUser, listChats, saveTask, tasksOfChat, linkGoogleAccount, upsertGoogleUser, upsertUser } from './store.js';
 import type { Chat, Mode } from './types.js';
 import { removeGithubToken, saveGithubToken } from './credentials.js';
-import { handleMcpMessage } from './mcp.js';
+import { handleMcpMessage, isMcpOriginAllowed } from './mcp.js';
 import {
   addRoomMessage, createAiPermissionRequest, createChatShare,
   decideAiPermissionRequest, getAiPermissionRequest, hasPermanentAiGrant,
@@ -872,7 +872,14 @@ app.get('/tasks/:id/events', async (req, reply) => {
 
 // ---- Uzak Model Context Protocol (MCP) bağlayıcısı ----
 app.get('/mcp', async (_req, reply) => reply.code(405).header('allow', 'POST').send({ error: 'MCP endpoint yalnızca POST isteklerini kabul eder.' }));
-app.post('/mcp', async (req, reply) => {
+app.post('/mcp', {
+  preHandler: async (req, reply) => {
+    const origin = req.headers.origin;
+    if (!isMcpOriginAllowed(origin, config.webOrigins)) {
+      return reply.code(403).send({ error: 'MCP isteğinin Origin kaynağına izin verilmiyor.' });
+    }
+  },
+}, async (req, reply) => {
   const message = req.body;
   const result = await handleMcpMessage(uid(req), message);
   if (result === null) return reply.code(202).send();
