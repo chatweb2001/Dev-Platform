@@ -60,13 +60,13 @@ test('MCP rejects untrusted, malformed, and opaque Origin values', () => {
   assert.equal(isMcpOriginAllowed('javascript://app.example.com', allowed), false);
 });
 
-test('current Streamable HTTP metadata and standard headers are accepted', () => {
+test('current Streamable HTTP metadata and standard headers are accepted without optional capabilities', () => {
   const request = {
     jsonrpc: '2.0', id: 10, method: 'tools/call',
     params: {
       name: 'list_github_repositories',
       arguments: {},
-      _meta: { 'io.modelcontextprotocol/protocolVersion': MCP_PROTOCOL_VERSION, 'io.modelcontextprotocol/clientCapabilities': {} },
+      _meta: { 'io.modelcontextprotocol/protocolVersion': MCP_PROTOCOL_VERSION },
     },
   };
   assert.equal(validateMcpHttpRequest(request, {
@@ -91,6 +91,48 @@ test('current Streamable HTTP rejects missing or mismatched metadata headers', (
     'mcp-name': 'list_github_repositories',
   });
   assert.equal(mismatch?.response.error?.code, -32020);
+});
+
+test('modern notifications are acknowledged without requiring the standard headers', () => {
+  const notification = { jsonrpc: '2.0', method: 'notifications/initialized' };
+  assert.equal(validateMcpHttpRequest(notification, {}), null);
+});
+
+test('modern ping is removed while legacy ping remains available', async () => {
+  const modern = await handleMcpMessage('user-1', {
+    jsonrpc: '2.0', id: 20, method: 'ping',
+    params: { _meta: { 'io.modelcontextprotocol/protocolVersion': MCP_PROTOCOL_VERSION } },
+  });
+  assert.equal(modern?.error?.code, -32601);
+  const legacy = await handleMcpMessage('user-1', {
+    jsonrpc: '2.0', id: 21, method: 'ping', params: {},
+  });
+  assert.deepEqual(legacy?.result, {});
+});
+
+test('modern tools/list result includes required wire discriminator and cache hints', async () => {
+  const response = await handleMcpMessage('user-1', {
+    jsonrpc: '2.0', id: 22, method: 'tools/list',
+    params: { _meta: { 'io.modelcontextprotocol/protocolVersion': MCP_PROTOCOL_VERSION } },
+  });
+  const result = response?.result as any;
+  assert.equal(result.resultType, 'complete');
+  assert.equal(result.cacheScope, 'public');
+  assert.equal(typeof result.ttlMs, 'number');
+});
+
+test('modern tools/call result includes the wire discriminator', async () => {
+  const response = await handleMcpMessage('user-1', {
+    jsonrpc: '2.0', id: 23, method: 'tools/call',
+    params: {
+      name: 'list_ai_providers', arguments: {},
+      _meta: { 'io.modelcontextprotocol/protocolVersion': MCP_PROTOCOL_VERSION },
+    },
+  });
+  const result = response?.result as any;
+  assert.equal(result.resultType, 'complete');
+  assert.equal(result.isError, false);
+  assert.ok(Array.isArray(result.content));
 });
 
 test('legacy MCP versions require their version header when one is defined', () => {
