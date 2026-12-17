@@ -136,6 +136,7 @@ async function start() {
   $('#ghBtn').classList.remove('hide');
   $('#providerRefresh').classList.remove('hide');
   await refreshGithubStatus();
+  await refreshGithubRepos();
   await refreshProviders();
   await loadChats();
   if (chatId) await renderChat();
@@ -177,14 +178,51 @@ $('#ideBtn').onclick = async () => {
     prompt('VS Code / Unity ayarlarına yapıştır (90 gün geçerli; gizli tut):', t);
   } catch (e) { alert(e.message); }
 };
-
 async function refreshGithubStatus() {
   try {
     const status = await api('/auth/github/status');
     githubConnected = !!status.connected;
     $('#ghBtn').textContent = githubConnected ? 'GitHub: ' + status.login : 'GitHub hesabını bağla';
     $('#ghBtn').title = githubConnected ? 'GitHub hesabını ayırmak için tıkla' : 'Kendi GitHub hesabınla OAuth bağlantısı kur';
+    const account = $('#githubAccount');
+    account.innerHTML = '';
+    const option = document.createElement('option');
+    option.value = githubConnected ? status.login : '';
+    option.textContent = githubConnected ? status.login + ' · bağlı hesap' : 'GitHub hesabı bağlanmadı';
+    account.append(option);
+    account.disabled = true;
   } catch (e) { $('#ghBtn').textContent = 'GitHub bağlantı durumu alınamadı'; }
+}
+
+async function refreshGithubRepos(preferredRepo = '') {
+  const select = $('#repo');
+  const previous = preferredRepo || select.value;
+  select.innerHTML = '<option value="">Depo seç (isteğe bağlı)</option>';
+  if (!githubConnected) { select.disabled = true; return; }
+  select.disabled = true;
+  try {
+    const result = await api('/github/repos');
+    for (const repo of result.repositories || []) {
+      const option = document.createElement('option');
+      option.value = repo.fullName;
+      option.textContent = repo.fullName + (repo.private ? ' · özel' : ' · herkese açık') +
+        (repo.canWrite ? ' · yazma izni' : ' · salt okunur');
+      option.dataset.defaultBranch = repo.defaultBranch || '';
+      select.append(option);
+    }
+    if (previous && ![...select.options].some(option => option.value === previous)) {
+      const option = document.createElement('option');
+      option.value = previous;
+      option.textContent = previous + ' · kayıtlı proje';
+      select.append(option);
+    }
+    if (previous) select.value = previous;
+    select.disabled = false;
+  } catch (error) {
+    select.innerHTML = '<option value="">Depolar yüklenemedi · yenile</option>';
+    select.disabled = false;
+    $('#err').textContent = error.message;
+  }
 }
 async function refreshProviders() {
   const selected = new Set([...document.querySelectorAll('input[name=prov]:checked')].map(input => input.value));
@@ -269,13 +307,14 @@ $('#ghBtn').onclick = async () => {
       if (!confirm('GitHub hesabı Dev Platform bağlantısından ayrılsın mı?')) return;
       await api('/auth/github', { method: 'DELETE' });
       await refreshGithubStatus();
+      await refreshGithubRepos();
       return;
     }
     const result = await api('/auth/github/start', { method: 'POST', body: JSON.stringify({}) });
     location.href = result.url;
   } catch (e) { alert(e.message); }
 };
-$('#providerRefresh').onclick = () => refreshProviders().catch(e => { $('#err').textContent = e.message; });
+$('#providerRefresh').onclick = () => Promise.all([refreshProviders(), refreshGithubRepos()]).catch(e => { $('#err').textContent = e.message; });
 $('#apiBtn').onclick = () => $('#apiAccountDialog').showModal();
 $('#apiAccountCancel').onclick = () => $('#apiAccountDialog').close();
 $('#apiAccountForm').onsubmit = async event => {
@@ -357,8 +396,7 @@ async function renderChat() {
     const participants = (t.mode === 'manager' ? [t.manager, ...(t.providers || [])] : (t.providers || []))
       .filter(Boolean);
     const eventItems = (t.events || []).slice(-80).map(event => {
-      const recipient = event.recipientLabel
-        ? ` <span class="agent-pill">→ ${esc(event.recipientLabel)}</span>`
+      const recipient = event.recipientLabel        ? ` <span class="agent-pill">→ ${esc(event.recipientLabel)}</span>`
         : '';
       const scope = event.kind === 'question' || event.kind === 'answer'
         ? `<span class="agent-pill">${event.scope === 'general' ? 'Genel konu' : 'Görev konusu'}</span>`
