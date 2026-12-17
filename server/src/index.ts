@@ -870,7 +870,7 @@ app.get('/tasks/:id/events', async (req, reply) => {
   };
 });
 
-// ---- Uzak Model Context Protocol (MCP) bağlayıcısı ----\napp.post('/mcp', async (req, reply) => {\n  const message = req.body;\n  const result = await handleMcpMessage(uid(req), message);\n  if (result === null) return reply.code(202).send();\n  return reply.header('mcp-session-id', '').type('application/json; charset=utf-8').send(result);\n});\n\n// ---- Chrome eklentisi köprüsü ----
+// ---- Uzak Model Context Protocol (MCP) bağlayıcısı ----\napp.post('/mcp', async (req, reply) => {\n  const message = req.body;\n  const result = await handleMcpMessage(uid(req), message);\n  if (result === null) return reply.code(202).send();\n  return reply.type('application/json; charset=utf-8').send(result);\n});\n\n// ---- Chrome eklentisi köprüsü ----
 app.post('/bridge/heartbeat', async (req, reply) => {
   const body = req.body as { sites?: unknown } | null;
   if (!body || !Array.isArray(body.sites) || body.sites.length > BRIDGE_SITES.length ||
