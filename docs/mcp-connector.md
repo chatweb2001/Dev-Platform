@@ -10,7 +10,7 @@ Dev-Platform exposes a stateless remote Model Context Protocol endpoint:
 2. Click **MCP bağlayıcısı** in the top bar.
 3. Copy the MCP URL and the generated API key. The key expires after 90 days.
 4. Keep the key private. It is scoped to the MCP endpoint only; it cannot call the web app, GitHub OAuth, or Chrome bridge routes.
-5. Revoke it by rotating the integration signing secret / session secret, which invalidates existing tokens. (Per-token revocation is not yet implemented.)
+5. Per-token revocation is not yet implemented. Rotating the session signing secret invalidates all existing session, extension, and integration tokens.
 
 Configure the client to send:
 
