@@ -1,6 +1,6 @@
 import { getAccess, getFile, getTree, listGithubRepos } from './github.js';
 import { listProviders } from './providers.js';
-import { createChat, createTask, getTask, listChats } from './store.js';
+import { addMessage, createChat, createTask, flushStore, getTask, listChats } from './store.js';
 import { enqueue } from './queue.js';
 
 type JsonObject = Record<string, unknown>;
@@ -99,6 +99,8 @@ export async function callMcpTool(userId: string, name: string, input: unknown) 
         files: files as string[], edit: false, autoCommit: false,
         peerQuestions: true, generalQuestions: false, subtasks: [],
       });
+      addMessage(chat, { role: 'user', content: '[MCP bağlayıcısı] ' + prompt });
+      flushStore();
       enqueue(task.id);
       const summary = { taskId: task.id, chatId: chat.id, provider: selected.label, status: task.status, repository: repository ?? null };
       return { content: textContent(summary), structuredContent: summary };
