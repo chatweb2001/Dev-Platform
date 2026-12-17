@@ -56,3 +56,37 @@ test('Google sign-in challenges are random, distinct, and not accepted without t
   assert.notEqual(first, second);
   assert.equal(await auth.verifyGoogle('not-a-signed-google-id-token', 'not-issued'), null);
 });
+
+
+test('an existing custom-domain account can explicitly link a verified Google identity without changing its user id', () => {
+  const legacy = store.upsertUser('developer@company.example', 'Developer');
+  const linked = store.linkGoogleAccount(
+    legacy.id, 'company-google-sub-50005', 'developer@company.example', 'Google Developer',
+  );
+
+  assert.equal(linked.id, legacy.id);
+  assert.equal(linked.googleSub, 'company-google-sub-50005');
+  assert.equal(linked.email, 'developer@company.example');
+  assert.equal(linked.name, 'Google Developer');
+});
+
+test('a Google identity cannot be linked to two Dev Platform users', () => {
+  const first = store.upsertUser('first@company.example', 'First user');
+  const second = store.upsertUser('second@company.example', 'Second user');
+  store.linkGoogleAccount(first.id, 'shared-google-sub-60006', 'first@gmail.com', 'First');
+
+  assert.throws(
+    () => store.linkGoogleAccount(second.id, 'shared-google-sub-60006', 'second@gmail.com', 'Second'),
+    /başka bir Dev Platform hesabına bağlı/,
+  );
+});
+
+test('a Dev Platform account cannot silently replace its already-linked Google identity', () => {
+  const account = store.upsertUser('person@company.example', 'Person');
+  store.linkGoogleAccount(account.id, 'first-google-sub-70007', 'person@gmail.com', 'Person');
+
+  assert.throws(
+    () => store.linkGoogleAccount(account.id, 'different-google-sub-80008', 'other@gmail.com', 'Other'),
+    /zaten başka bir Google hesabı bağlı/,
+  );
+});
