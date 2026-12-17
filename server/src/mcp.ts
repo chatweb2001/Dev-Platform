@@ -117,6 +117,22 @@ export async function callMcpTool(userId: string, name: string, input: unknown) 
   }
 }
 
+export function isMcpOriginAllowed(origin: string | undefined, allowedOrigins: string[]): boolean {
+  // Server-to-server MCP clients generally omit Origin. Browser-originated
+  // requests must match an explicitly configured Dev-Platform web origin.
+  if (origin === undefined) return true;
+  try {
+    const parsed = new URL(origin);
+    if (parsed.origin !== origin || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')) return false;
+    return allowedOrigins.some(value => {
+      try { return new URL(value).origin === parsed.origin; }
+      catch { return false; }
+    });
+  } catch {
+    return false;
+  }
+}
+
 export async function handleMcpMessage(userId: string, message: unknown): Promise<McpResult | null> {
   if (!isRecord(message) || message.jsonrpc !== '2.0' || typeof message.method !== 'string') {
     return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Geçersiz JSON-RPC isteği.' } };
