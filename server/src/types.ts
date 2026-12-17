@@ -4,7 +4,7 @@ export type TaskEventKind = 'status' | 'message' | 'question' | 'answer' | 'syst
 export type TaskEventScope = 'task' | 'general';
 export type TaskSpeakerRole = 'user' | 'manager' | 'agent' | 'system';
 
-export interface User { id: string; email: string; name: string; createdAt: string }
+export interface User { id: string; email: string; name: string; createdAt: string; googleSub?: string }
 export interface ChatMsg { role: 'system' | 'user' | 'assistant'; content: string }
 export interface Message extends ChatMsg { id: string; provider?: string; createdAt: string }
 export interface Chat {
