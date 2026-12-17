@@ -32,6 +32,7 @@ A local `http://127.0.0.1:3000/mcp` URL is not reachable from Claude's cloud con
 ## Available tools
 
 - `list_github_repositories`: list repositories available to the connected GitHub account.
+- `list_ai_providers`: list the account's connected AI API/browser providers without exposing API keys.
 - `get_repository_tree`: list safe file paths in a repository.
 - `read_repository_file`: read a safe text file (secret paths are blocked by the GitHub layer).
 - `create_project_task`: queue a task for an AI provider already connected to this Dev-Platform user. Tasks are read-only; this tool does not authorize edits or commits.
@@ -43,4 +44,4 @@ All repository and task access is scoped to the Dev-Platform account represented
 
 ## Protocol
 
-The server supports the current stateless Streamable HTTP revision (2026-07-28): POST-only JSON responses, per-request protocol metadata, and validation of the `MCP-Protocol-Version`, `Mcp-Method`, and `Mcp-Name` headers. It also accepts legacy initialize-based clients using protocol versions 2025-03-26, 2025-06-18, and 2025-11-25. The server intentionally does not create protocol sessions or open standalone SSE streams; JSON responses are supported by Streamable HTTP. Requests with a disallowed browser `Origin` are rejected. Write/commit tools and OAuth authorization-code discovery are not included in this first release.
+The server supports the current stateless Streamable HTTP revision (2026-07-28), including the optional `server/discover` capability probe. Requests carry the protocol version in `_meta`; optional client identity/capability metadata is validated when supplied. The server validates the `MCP-Protocol-Version`, `Mcp-Method`, and applicable `Mcp-Name` headers against the request body. Modern clients do not send the legacy `initialize` handshake. Compatibility handling remains for older 2025-03-26, 2025-06-18, and 2025-11-25 clients. The server intentionally does not create protocol sessions or open standalone SSE streams; JSON responses are supported by Streamable HTTP. Requests with a disallowed browser `Origin` are rejected. Write/commit tools and OAuth authorization-code discovery are not included.
