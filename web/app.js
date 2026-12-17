@@ -191,18 +191,33 @@ async function refreshGithubStatus() {
     option.textContent = githubConnected ? status.login + ' · bağlı hesap' : 'GitHub hesabı bağlanmadı';
     account.append(option);
     account.disabled = true;
+    account.title = githubConnected
+      ? 'Şu anda bu Dev Platform hesabına bir GitHub hesabı bağlı. Başka hesapla bağlanmak için üstteki GitHub düğmesini kullan.'
+      : 'Önce üstteki GitHub hesabını bağla.';
   } catch (e) { $('#ghBtn').textContent = 'GitHub bağlantı durumu alınamadı'; }
 }
 
 async function refreshGithubRepos(preferredRepo = '') {
   const select = $('#repo');
+  const refreshButton = $('#refreshRepos');
   const previous = preferredRepo || select.value;
-  select.innerHTML = '<option value="">Depo seç (isteğe bağlı)</option>';
-  if (!githubConnected) { select.disabled = true; return; }
+  select.innerHTML = '';
+  if (!githubConnected) {
+    select.add(new Option('Önce GitHub hesabını bağla', ''));
+    select.disabled = true;
+    if (refreshButton) refreshButton.disabled = true;
+    return;
+  }
+  select.add(new Option('Proje deposu seç (isteğe bağlı)', ''));
   select.disabled = true;
+  if (refreshButton) { refreshButton.disabled = true; refreshButton.textContent = 'Yükleniyor…'; }
   try {
     const result = await api('/github/repos');
-    for (const repo of result.repositories || []) {
+    const repositories = result.repositories || [];
+    if (!repositories.length) {
+      select.add(new Option('Bu hesapta erişilebilir depo bulunamadı', ''));
+    }
+    for (const repo of repositories) {
       const option = document.createElement('option');
       option.value = repo.fullName;
       option.textContent = repo.fullName + (repo.private ? ' · özel' : ' · herkese açık') +
@@ -211,17 +226,17 @@ async function refreshGithubRepos(preferredRepo = '') {
       select.append(option);
     }
     if (previous && ![...select.options].some(option => option.value === previous)) {
-      const option = document.createElement('option');
-      option.value = previous;
-      option.textContent = previous + ' · kayıtlı proje';
-      select.append(option);
+      const option = new Option(previous + ' · kayıtlı proje', previous);
+      select.add(option);
     }
     if (previous) select.value = previous;
     select.disabled = false;
   } catch (error) {
-    select.innerHTML = '<option value="">Depolar yüklenemedi · yenile</option>';
+    select.innerHTML = '<option value="">Depolar yüklenemedi · Yenile düğmesini kullan</option>';
+    $('#err').textContent = 'GitHub depo listesi alınamadı: ' + error.message;
+  } finally {
     select.disabled = false;
-    $('#err').textContent = error.message;
+    if (refreshButton) { refreshButton.disabled = false; refreshButton.textContent = '↻ Depoları yenile'; }
   }
 }
 async function refreshProviders() {
@@ -315,6 +330,20 @@ $('#ghBtn').onclick = async () => {
   } catch (e) { alert(e.message); }
 };
 $('#providerRefresh').onclick = () => Promise.all([refreshProviders(), refreshGithubRepos()]).catch(e => { $('#err').textContent = e.message; });
+$('#refreshRepos').onclick = async () => {
+  const button = $('#refreshRepos');
+  button.disabled = true;
+  button.textContent = 'Yükleniyor…';
+  try {
+    await refreshGithubStatus();
+    await refreshGithubRepos();
+  } catch (error) {
+    $('#err').textContent = 'GitHub bağlantısı yenilenemedi: ' + error.message;
+  } finally {
+    button.disabled = false;
+    button.textContent = '↻ Depoları yenile';
+  }
+};
 $('#apiBtn').onclick = () => $('#apiAccountDialog').showModal();
 $('#apiAccountCancel').onclick = () => $('#apiAccountDialog').close();
 $('#apiAccountForm').onsubmit = async event => {
