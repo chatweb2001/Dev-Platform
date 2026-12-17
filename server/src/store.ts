@@ -42,6 +42,42 @@ export function upsertUser(email: string, name: string): User {
   if (!u) { u = { id: randomUUID(), email, name, createdAt: now() }; db.users[u.id] = u; save(); }
   return u;
 }
+
+export function upsertGoogleUser(googleSub: string, email: string, name: string, hostedDomain?: string): User {
+  if (typeof googleSub !== 'string' || !googleSub.trim() || googleSub.length > 255) {
+    throw new Error('Geçerli Google hesap kimliği gerekli.');
+  }
+  const normalizedEmail = email.trim().toLowerCase();
+  let user = Object.values(db.users).find(item => item.googleSub === googleSub);
+  if (user) {
+    if (user.email !== normalizedEmail || user.name !== name) {
+      user.email = normalizedEmail;
+      user.name = name;
+      save();
+    }
+    return user;
+  }
+
+  // Migrate legacy email-based accounts only when Google is authoritative
+  // for the address (Gmail or a verified Workspace hosted domain).
+  const isGmail = normalizedEmail.endsWith('@gmail.com');
+  const workspaceDomain = typeof hostedDomain === 'string' ? hostedDomain.trim().toLowerCase() : '';
+  const isWorkspaceAddress = !!workspaceDomain && normalizedEmail.endsWith('@' + workspaceDomain);
+  const legacy = isGmail || isWorkspaceAddress
+    ? Object.values(db.users).find(item => item.email.toLowerCase() === normalizedEmail && !item.googleSub)
+    : undefined;
+  if (legacy) {
+    legacy.googleSub = googleSub;
+    legacy.name = name;
+    save();
+    return legacy;
+  }
+
+  user = { id: randomUUID(), email: normalizedEmail, name, googleSub, createdAt: now() };
+  db.users[user.id] = user;
+  save();
+  return user;
+}
 export const getUser = (id: string) => db.users[id];
 
 export function createChat(userId: string, title?: string, repo?: string): Chat {
