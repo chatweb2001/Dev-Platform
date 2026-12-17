@@ -39,7 +39,7 @@ function decodeMcpName(value: string): string | null {
     const decoded = Buffer.from(encoded, 'base64').toString('utf8');
     return Buffer.from(decoded, 'utf8').toString('base64') === encoded ? decoded : null;
   }
-  if (/[\\x00-\\x1f\\x7f-\\uffff]/.test(value) || value !== value.trim()) return null;
+  if (/[\u0000-\u001F\u007F]/.test(value) || value !== value.trim()) return null;
   return value;
 }
 
