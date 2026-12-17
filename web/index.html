@@ -514,6 +514,22 @@
     #provs { grid-template-columns:1fr; }
   }
 
+
+  /* Explicit GitHub project selection */
+  .composer-fields { align-items: end; }
+  .repo-picker-field { flex: 1 1 190px; min-width: 170px; display: grid; gap: 5px; color: var(--muted); font-size: 10px; font-weight: 750; }
+  .repo-picker-field select { width: 100%; min-width: 0; min-height: 39px; border-color: rgba(139,124,255,.28); background: rgba(139,124,255,.065); }
+  .repo-picker-main { flex: 1.45 1 240px; }
+  .repo-picker-refresh { min-height: 39px; align-self: end; white-space: nowrap; color: #c6bfff; border-color: rgba(139,124,255,.25); background: rgba(139,124,255,.08); }
+  .repo-picker-refresh:disabled { opacity: .5; cursor: wait; }
+  #githubAccount:disabled { opacity: .8; cursor: default; }
+  #repo:disabled { opacity: .65; cursor: wait; }
+  @media (max-width:760px) {
+    .repo-picker-field { flex: 1 1 45%; min-width: 130px; }
+    .repo-picker-main { flex: 1 1 100%; }
+    .repo-picker-refresh { flex: 1 1 auto; }
+  }
+
 </style>
 </head>
 <body>
@@ -594,8 +610,15 @@
             <option value="split">Farklı görevlere böl</option>
             <option value="manager">Yönetici + çalışanlar</option>
           </select>
-          <select id="githubAccount" aria-label="GitHub hesabı"><option value="">GitHub hesabı bağlanmadı</option></select>
-          <select id="repo" aria-label="GitHub deposu"><option value="">GitHub deposu seç</option></select>
+          <label class="repo-picker-field">
+            <span>GitHub hesabı</span>
+            <select id="githubAccount" aria-label="Bağlı GitHub hesabı"><option value="">GitHub hesabı bağlanmadı</option></select>
+          </label>
+          <label class="repo-picker-field repo-picker-main">
+            <span>Proje deposu</span>
+            <select id="repo" aria-label="GitHub deposu"><option value="">Önce GitHub hesabını bağla</option></select>
+          </label>
+          <button id="refreshRepos" class="repo-picker-refresh" type="button" title="GitHub depolarını yenile">↻ Depoları yenile</button>
           <input id="topic" placeholder="Konu" aria-label="Konu">
           <input id="files" placeholder="Bağlam dosyaları · virgülle ayır" aria-label="Bağlam dosyaları">
         </div>
