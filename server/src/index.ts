@@ -7,7 +7,7 @@ import { createGoogleNonce, signOAuthState, signToken, verifyGoogle, verifyOAuth
 import { BRIDGE_SITES, closeBridge, isBridgeSite, pendingBridge, pullBridge, pushBridge, touchBridge } from './bridge.js';
 import { rateLimit } from './rate-limit.js';
 import { config } from './config.js';
-import { commitFiles, fileUrl, getAccess, getFile, getTree, githubProfile } from './github.js';
+import { commitFiles, fileUrl, getAccess, getFile, getTree, githubProfile, listGithubRepos } from './github.js';
 import { firstApiProvider, listProviders } from './providers.js';
 import { AI_PROVIDERS, createAiAccount, deleteAiAccount, isAiProvider, listAiAccounts } from './ai-credentials.js';
 import { listProviderPlugins } from './provider-plugins.js';
@@ -177,8 +177,7 @@ app.get('/auth/github/callback', async (req, reply) => {
     const response = await fetch('https://github.com/login/oauth/access_token', {
       method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json' },
       body: JSON.stringify({ client_id: config.githubOAuthClientId, client_secret: config.githubOAuthClientSecret, code: q.code, redirect_uri: config.githubOAuthCallbackUrl }),
-      signal: AbortSignal.timeout(15000),
-      redirect: 'error',
+      signal: AbortSignal.timeout(15000),      redirect: 'error',
     });
     const result = await response.json() as { access_token?: string; error?: string };
     if (!response.ok || !result.access_token) throw new Error(result.error ?? 'GitHub token alınamadı');
@@ -200,6 +199,16 @@ app.get('/auth/github/status', async (req) => {
     const profile = await githubProfile(uid(req));
     return profile ? { connected: true, login: profile.login, htmlUrl: profile.html_url } : { connected: false };
   } catch { removeGithubToken(uid(req)); return { connected: false, error: 'GitHub token geçersiz; yeniden bağlanın.' }; }
+});
+
+app.get('/github/repos', async (req, reply) => {
+  try {
+    const repos = await listGithubRepos(uid(req));
+    return { repositories: repos };
+  } catch (error) {
+    req.log.warn(error);
+    return reply.code(502).send({ error: 'GitHub depoları alınamadı. Hesap bağlantısını yenileyip tekrar dene.' });
+  }
 });
 app.delete('/auth/github', async (req) => {
   removeGithubToken(uid(req));
@@ -357,8 +366,7 @@ app.post('/chats/:id/room/messages', async (req, reply) => {
   return addRoomMessage({
     chatId: chat.id, senderId: uid(req), senderName: getUser(uid(req))?.name ?? 'Proje sahibi',
     senderRole: 'owner', content: body.content.trim(),
-  });
-});
+  });});
 app.post('/chats/:id/shares', async (req, reply) => {
   const chat = getChat((req.params as any).id);
   if (!chat || chat.userId !== uid(req)) return reply.code(404).send({ error: 'Sohbet bulunamadı.' });
@@ -537,8 +545,7 @@ function parseOwnerPermissionPrompt(value: string) {
       typeof payload.question !== 'string' || !payload.question.trim() || payload.question.length > 4000 ||
       !Array.isArray(payload.choices) || payload.choices.length < 1 || payload.choices.length > 12) {
     throw new Error('ASK_OWNER için soru ve 1-12 seçenek gerekli.');
-  }
-  const choices = payload.choices.map((choice: any, index: number) => ({
+  }  const choices = payload.choices.map((choice: any, index: number) => ({
     id: typeof choice?.id === 'string' && /^[a-z0-9_-]{1,32}$/.test(choice.id)
       ? choice.id : 'choice-' + (index + 1),
     label: typeof choice?.label === 'string' ? choice.label : '',
@@ -717,8 +724,7 @@ app.post('/chats/:id/tasks', {
   if (raw.peerQuestions !== undefined && typeof raw.peerQuestions !== 'boolean') {
     return reply.code(400).send({ error: 'INVALID_PEER_QUESTION_OPTION' });
   }
-  if (raw.generalQuestions !== undefined && typeof raw.generalQuestions !== 'boolean') {
-    return reply.code(400).send({ error: 'INVALID_GENERAL_QUESTION_OPTION' });
+  if (raw.generalQuestions !== undefined && typeof raw.generalQuestions !== 'boolean') {    return reply.code(400).send({ error: 'INVALID_GENERAL_QUESTION_OPTION' });
   }
   if (raw.files !== undefined &&
       (!Array.isArray(raw.files) || raw.files.length > 30 ||
@@ -897,8 +903,7 @@ app.post('/bridge/push', async (req, reply) => {
 
 // ---- GitHub (proje verisini çek, değişiklikleri anlık aktar) ----
 app.get('/github/:owner/:repo/access', async (req) => {
-  const { owner, repo } = req.params as any; return getAccess(owner, repo, uid(req));
-});
+  const { owner, repo } = req.params as any; return getAccess(owner, repo, uid(req));});
 app.get('/github/:owner/:repo/tree', async (req) => {
   const { owner, repo } = req.params as any;
   const ref = (req.query as any).ref ?? (await getAccess(owner, repo, uid(req))).defaultBranch;
