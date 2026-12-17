@@ -116,11 +116,15 @@ export async function callMcpTool(userId: string, name: string, input: unknown) 
 }
 
 export async function handleMcpMessage(userId: string, message: unknown): Promise<McpResult | null> {
-  if (!isRecord(message) || message.jsonrpc !== '2.0' ||
-      !(typeof message.id === 'string' || typeof message.id === 'number' || message.id === null) ||
-      typeof message.method !== 'string') {
-    return { jsonrpc: '2.0', id: isRecord(message) && (typeof message.id === 'string' || typeof message.id === 'number') ? message.id : null,
-      error: { code: -32600, message: 'Geçersiz JSON-RPC isteği.' } };
+  if (!isRecord(message) || message.jsonrpc !== '2.0' || typeof message.method !== 'string') {
+    return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Geçersiz JSON-RPC isteği.' } };
+  }
+  const hasId = Object.prototype.hasOwnProperty.call(message, 'id');
+  if (!hasId) return message.method.startsWith('notifications/') ? null : {
+    jsonrpc: '2.0', id: null, error: { code: -32600, message: 'İstek kimliği gerekli.' },
+  };
+  if (!(typeof message.id === 'string' || typeof message.id === 'number' || message.id === null)) {
+    return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Geçersiz JSON-RPC kimliği.' } };
   }
   const id = message.id as string | number | null;
   const params = isRecord(message.params) ? message.params : {};
