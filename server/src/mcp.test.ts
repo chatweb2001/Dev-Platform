@@ -38,3 +38,44 @@ test('MCP rejects untrusted, malformed, and opaque Origin values', () => {
   assert.equal(isMcpOriginAllowed('https://app.example.com.attacker.test', allowed), false);
   assert.equal(isMcpOriginAllowed('javascript://app.example.com', allowed), false);
 });
+
+test('current Streamable HTTP metadata and standard headers are accepted', () => {
+  const request = {
+    jsonrpc: '2.0', id: 10, method: 'tools/call',
+    params: {
+      name: 'list_github_repositories',
+      arguments: {},
+      _meta: { 'io.modelcontextprotocol/protocolVersion': MCP_PROTOCOL_VERSION },
+    },
+  };
+  assert.equal(validateMcpHttpRequest(request, {
+    accept: 'application/json, text/event-stream',
+    'mcp-protocol-version': MCP_PROTOCOL_VERSION,
+    'mcp-method': 'tools/call',
+    'mcp-name': 'list_github_repositories',
+  }), null);
+});
+
+test('current Streamable HTTP rejects missing or mismatched metadata headers', () => {
+  const request = {
+    jsonrpc: '2.0', id: 11, method: 'tools/call',
+    params: { name: 'list_github_repositories', arguments: {}, _meta: { 'io.modelcontextprotocol/protocolVersion': MCP_PROTOCOL_VERSION } },
+  };
+  const missing = validateMcpHttpRequest(request, { accept: 'application/json, text/event-stream' });
+  assert.equal(missing?.statusCode, 400);
+  const mismatch = validateMcpHttpRequest(request, {
+    accept: 'application/json, text/event-stream',
+    'mcp-protocol-version': MCP_PROTOCOL_VERSION,
+    'mcp-method': 'tools/list',
+    'mcp-name': 'list_github_repositories',
+  });
+  assert.equal(mismatch?.response.error?.code, -32020);
+});
+
+test('legacy MCP initialization remains supported', () => {
+  const result = validateMcpHttpRequest({
+    jsonrpc: '2.0', id: 12, method: 'initialize',
+    params: { protocolVersion: '2025-11-25' },
+  }, { accept: 'application/json, text/event-stream' });
+  assert.equal(result, null);
+});
