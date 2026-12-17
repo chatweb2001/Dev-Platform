@@ -83,7 +83,6 @@ export function validateMcpHttpRequest(message: unknown, headers: McpHttpHeaders
   }
 
   if (version === MCP_PROTOCOL_VERSION) {
-    const meta = isRecord(params._meta) ? params._meta : {};
     if (meta['io.modelcontextprotocol/protocolVersion'] !== version) {
       return transportError(message, 400, 'MCP-Protocol-Version başlığı ile JSON-RPC _meta sürümü eşleşmiyor.');
     }
@@ -116,7 +115,6 @@ export function validateMcpHttpRequest(message: unknown, headers: McpHttpHeaders
   // require the version header but do not require modern per-request metadata.
   if (!version && method === 'initialize' && params.protocolVersion === '2025-03-26') return null;
 
-  const meta = isRecord(params._meta) ? params._meta : {};
   // 2025-03-26 predates both per-request metadata and the version header.
   // Its later POST calls therefore carry neither; current requests always carry _meta.
   if (!version && method !== 'server/discover' &&
