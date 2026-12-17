@@ -26,7 +26,7 @@ async function waitForGoogleIdentityServices() {
 }
 
 let googleLoginSetup = 0;
-async function setupGoogleSignIn(clientId) {
+async function setupGoogleSignIn(clientId, linkExistingAccount = false) {
   await waitForGoogleIdentityServices();
   const setupId = ++googleLoginSetup;
   const challenge = await api('/auth/google/nonce', {
@@ -52,12 +52,17 @@ async function setupGoogleSignIn(clientId) {
       const button = $('#gbtn');
       button.classList.add('google-busy');
       try {
-        const result = await api('/auth/google', {
+        const result = await api(linkExistingAccount ? '/auth/google/link' : '/auth/google', {
           method: 'POST',
           body: JSON.stringify({ idToken: response.credential, nonce: challenge.nonce }),
         });
         $('#loginErr').textContent = '';
-        setToken(result.token);
+        if (linkExistingAccount) {
+          $('#loginErr').textContent = 'Google hesabın mevcut Dev Platform hesabına bağlandı.';
+          await start();
+        } else {
+          setToken(result.token);
+        }
       } catch (error) {
         $('#loginErr').textContent = error.message + ' Yeniden denemek için sayfayı yenile ve Google hesabını tekrar seç.';
       } finally {
@@ -85,9 +90,15 @@ async function init() {
   if (token) {
     const currentUser = await api('/me');
     if (cfg.googleClientId && !currentUser?.googleConnected) {
-      // Discard legacy email-only sessions when the real Google login is enabled.
-      token = '';
-      localStorage.removeItem('dp_token');
+      // Verify and link Google to this existing account to preserve its chats and projects.
+      $('#login').classList.remove('hide');
+      $('#login h3').textContent = 'Google hesabını bağla';
+      $('.login-description').textContent = 'Mevcut sohbetlerini ve projelerini korumak için Google hesabını bu Dev Platform hesabına bağla.';
+      $('#devForm').classList.add('hide');
+      $('#devOnlyNote').classList.add('hide');
+      try { await setupGoogleSignIn(cfg.googleClientId, true); }
+      catch (error) { $('#loginErr').textContent = error.message; }
+      return;
     } else {
       return start();
     }
