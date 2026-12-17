@@ -2,15 +2,36 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { handleMcpMessage, isMcpOriginAllowed, mcpTools, MCP_PROTOCOL_VERSION, validateMcpHttpRequest } from './mcp.js';
 
-test('MCP initialize advertises tool capability and server identity', async () => {
-  const result = await handleMcpMessage('user-1', { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: MCP_PROTOCOL_VERSION } });
-  assert.equal(result?.result && (result.result as any).serverInfo.name, 'dev-platform');
-  assert.deepEqual((result?.result as any).capabilities.tools, { listChanged: false });
+test('current MCP discovery advertises versions, capabilities, identity, and cache policy', async () => {
+  const result = await handleMcpMessage('user-1', {
+    jsonrpc: '2.0', id: 1, method: 'server/discover',
+    params: { _meta: {
+      'io.modelcontextprotocol/protocolVersion': MCP_PROTOCOL_VERSION,
+      'io.modelcontextprotocol/clientCapabilities': {},
+    } },
+  });
+  const discovered = result?.result as any;
+  assert.equal(discovered.resultType, 'complete');
+  assert.deepEqual(discovered.supportedVersions, [MCP_PROTOCOL_VERSION]);
+  assert.deepEqual(discovered.capabilities.tools, {});
+  assert.equal(discovered._meta['io.modelcontextprotocol/serverInfo'].name, 'dev-platform');
+  assert.equal(discovered.cacheScope, 'public');
+});
+
+test('modern MCP no longer exposes the legacy initialize handshake', async () => {
+  const result = await handleMcpMessage('user-1', {
+    jsonrpc: '2.0', id: 2, method: 'initialize',
+    params: { _meta: {
+      'io.modelcontextprotocol/protocolVersion': MCP_PROTOCOL_VERSION,
+      'io.modelcontextprotocol/clientCapabilities': {},
+    } },
+  });
+  assert.equal(result?.error?.code, -32601);
 });
 
 test('MCP tools list exposes read and task tools without write/commit tools', async () => {
   const names = mcpTools().map(item => item.name);
-  assert.deepEqual(names, ['list_github_repositories', 'get_repository_tree', 'read_repository_file', 'create_project_task', 'get_project_task_status']);
+  assert.deepEqual(names, ['list_github_repositories', 'list_ai_providers', 'get_repository_tree', 'read_repository_file', 'create_project_task', 'get_project_task_status']);
   assert.equal(names.some(name => /commit|write|delete/i.test(name)), false);
 });
 
@@ -45,7 +66,7 @@ test('current Streamable HTTP metadata and standard headers are accepted', () =>
     params: {
       name: 'list_github_repositories',
       arguments: {},
-      _meta: { 'io.modelcontextprotocol/protocolVersion': MCP_PROTOCOL_VERSION },
+      _meta: { 'io.modelcontextprotocol/protocolVersion': MCP_PROTOCOL_VERSION, 'io.modelcontextprotocol/clientCapabilities': {} },
     },
   };
   assert.equal(validateMcpHttpRequest(request, {
@@ -59,7 +80,7 @@ test('current Streamable HTTP metadata and standard headers are accepted', () =>
 test('current Streamable HTTP rejects missing or mismatched metadata headers', () => {
   const request = {
     jsonrpc: '2.0', id: 11, method: 'tools/call',
-    params: { name: 'list_github_repositories', arguments: {}, _meta: { 'io.modelcontextprotocol/protocolVersion': MCP_PROTOCOL_VERSION } },
+    params: { name: 'list_github_repositories', arguments: {}, _meta: { 'io.modelcontextprotocol/protocolVersion': MCP_PROTOCOL_VERSION, 'io.modelcontextprotocol/clientCapabilities': {} } },
   };
   const missing = validateMcpHttpRequest(request, { accept: 'application/json, text/event-stream' });
   assert.equal(missing?.statusCode, 400);
@@ -72,10 +93,30 @@ test('current Streamable HTTP rejects missing or mismatched metadata headers', (
   assert.equal(mismatch?.response.error?.code, -32020);
 });
 
-test('legacy MCP initialization remains supported', () => {
+test('legacy MCP versions require their version header when one is defined', () => {
   const result = validateMcpHttpRequest({
     jsonrpc: '2.0', id: 12, method: 'initialize',
     params: { protocolVersion: '2025-11-25' },
+  }, { accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-11-25' });
+  assert.equal(result, null);
+});
+
+test('only the 2025-03-26 legacy version may omit MCP-Protocol-Version', () => {
+  const result = validateMcpHttpRequest({
+    jsonrpc: '2.0', id: 13, method: 'initialize',
+    params: { protocolVersion: '2025-03-26' },
   }, { accept: 'application/json, text/event-stream' });
   assert.equal(result, null);
+  const unsupported = validateMcpHttpRequest({
+    jsonrpc: '2.0', id: 14, method: 'initialize',
+    params: { protocolVersion: '2025-11-25' },
+  }, { accept: 'application/json, text/event-stream' });
+  assert.equal(unsupported?.statusCode, 400);
+});
+
+test('modern MCP notification messages are not accepted over Streamable HTTP', () => {
+  const result = validateMcpHttpRequest({
+    jsonrpc: '2.0', method: 'notifications/initialized',
+  }, { accept: 'application/json, text/event-stream', 'mcp-protocol-version': MCP_PROTOCOL_VERSION });
+  assert.equal(result?.statusCode, 400);
 });
